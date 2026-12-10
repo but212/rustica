@@ -42,9 +42,3 @@ assert_eq!(errors.error_slice().len(), 2);
 - **[`Semigroup`](crate::traits::semigroup::Semigroup)**: Combines inner values via `T::combine` when both are valid; concatenates error collections when invalid.
 
 Inherent methods like [`bimap`](Validated::bimap), [`map`](Validated::map), [`map_err`](Validated::map_err), [`zip`](Validated::zip), and [`zip_with`](Validated::zip_with) provide dual-track mappings and applicative combinations without trait bounds.
-
-## Use Cases
-
-- **Form validation**: Collects all invalid field errors at once.
-- **Configuration validation**: Reports all invalid parameter settings.
-- **Data parsing / API requests**: Returns all validation failures in a single response.

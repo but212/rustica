@@ -1,107 +1,31 @@
 # Rustica Design Philosophy and Architectural Principles
 
-Architectural trade-offs and boundary principles governing Rustica: reconciling pure functional abstractions with idiomatic, zero-cost Rust.
+Architectural laws reconciling functional abstractions with idiomatic, zero-cost Rust.
 
 ---
 
-## 1. Core Philosophy: Functional Tools for Idiomatic Rust
+## 1. Governing Architectural Laws
 
-Rustica provides functional abstractions designed to work with, rather than against, the Rust language model.
-
-Porting Haskell-style monadic patterns to Rust introduces structural friction: `dyn Fn` traits force heap allocations, and closure environments leak lifetime parameters into public signatures. Rustica rejects dogmatic category theory for zero-cost performance and standard idiom alignment (§2.6).
-
-### Guiding Principles
-
-1. **Native Rust Primitives First:** State management, execution, and control flow use Rust primitives (`&mut`, `&`, `?`, `async`/`await`, pattern matching). Rustica avoids monadic wrappers where native constructs are already zero-cost and expressive.
-2. **Solve Unaddressed Domain Gaps:** Rustica targets capabilities absent from the standard library: multi-error accumulation (`Validated`), ordered fallback execution (`Choice`), composable optics (`Lens`, `Prism`), and interpreter ASTs (`Free`, `Program`).
+1. **Language-Native Precedence (Zero-Cost & Affine Law):** Where Rust's ownership/borrowing (`&mut S`, `&Context`, `&mut Buffer`), control flow (`?`, `async`/`await`, pattern matching), or standard vocabulary (`Option`, `Result`, `Iterator`, closures) expresses an effect or combinator at zero cost, bespoke functional wrappers are forbidden. Rustica does not provide `State`, `Reader`, `Writer`, `IO`, `Predicate`, `Sum`/`Product`/`Min`/`Max`, `Maybe`/`Either`/`Id`, or categorical simulation traits (`HKT`, `Functor`, `Monad`, removed in 0.19.0).
+2. **Algebraic Gap & Reification Law:** Rustica exists strictly where `std` lacks:
+   - **Closed algebraic combination & non-empty invariants:** `Semigroup`/`Monoid`, `Validated<T, E>` (multi-error accumulation), and `Choice<T>` (prioritized non-empty fallback).
+   - **Composable immutable structural access:** `Lens` and `Prism` for pure, reusable paths into nested structs and enum variants.
+   - **Reified computation trees:** `Free<F, A>` and `Program<H, A>` where execution must be data-reified for multi-pass inspection or static handler pipelines—properties native closures cannot provide.
+3. **Bounded Iterative Evaluation (Stack Safety):** Rust does not guarantee Tail Call Optimization (TCO). Evaluators over recursive ASTs or monadic pipelines (`Free`, `Program`) must execute via iterative loops or explicit trampolines to prevent stack exhaustion.
 
 ---
 
-## 2. Structural Friction Points: Functional Patterns in Rust
+## 2. Domain Selection Matrix
 
-Pure functional programming assumes a garbage-collected runtime, pervasive laziness, and first-class type constructors. Mapping these assumptions to Rust reveals five friction points (§2.1–§2.5) and their trade-offs (§2.6).
+Use native Rust idioms by default; select a Rustica domain type only for the gaps below:
 
-| Dimension | Conflict Summary | Native Rust Resolution |
-| --- | --- | --- |
-| **1. Ownership & Lifetimes** | Affine moves vs. persistent garbage-collected values | Explicit borrowing (`&Context`), exclusive mutation (`&mut S`), amortized buffers |
-| **2. Type System** | GAT simulation vs. native Higher-Kinded Types & currying | Inherent methods, standard closures, concrete generic types |
-| **3. Runtime Constraints** | Dynamic dispatch (`dyn Fn`) / No TCO | Zero-cost inline closures, iterative traversal loops |
-| **4. Syntactic Ergonomics** | Nested closure callbacks vs. native operators | Native `?` error propagation, `async`/`await`, pattern matching |
-| **5. Ecosystem Cohesion** | Bespoke functional wrappers vs. standard vocabulary | Direct interoperability with `Option`, `Result`, `Iterator`, and `Future` |
-
-### 2.1 Ownership and Lifetimes
-
-- **State Threading:** Simulating immutable state threading (`State s a`) requires continuous snapshot cloning or ownership handoffs. Exclusive borrowing (`&mut S`) provides statically verified in-place mutation at zero runtime cost.
-- **Environment Injection:** Functional environment passing (`Reader e a`) forces lifetime parameters into closure types, encouraging redundant clones. Native immutable borrowing (`&Context`) shares read-only state without allocation.
-- **Accumulation and Allocation:** Monadic logging (`Writer<W, A>`) combines values associatively, causing quadratic reallocation on contiguous collections. Rust uses mutable buffers (`&mut Buffer`) or structured diagnostic events instead. Consuming workflows move owned values and unwrap unique references (`Arc::try_unwrap`) to avoid copies.
-
-### 2.2 Type System Limitations
-
-- **Absence of Higher-Kinded Types (HKT):** Rust lacks first-class type constructors (`F<_>`). While Generic Associated Types (GATs) simulate unary constructors, multi-parameter transformer stacks break down under verbose turbofish annotations and brittle type inference.
-- **Absence of Currying:** Rust functions have fixed arity. Emulating partial application via closure wrapping or combinatorial macros (`lift2`, `lift3`) adds syntactic clutter without architectural benefit.
-
-### 2.3 Runtime Constraints
-
-- **Dynamic Dispatch and Heap Allocation:** Functional combinator chains often rely on heap-allocated `dyn Fn` vtables to compose closures, incurring runtime allocation overhead.
-- **Absence of Tail Call Optimization (TCO):** Rust does not guarantee TCO. Unbounded monadic recursion (`bind` chains in `IO`, `Free`, or `Cont`) causes stack exhaustion, requiring explicit trampolines or iterative evaluation loops.
-
-### 2.4 Syntactic Ergonomics and Control Flow
-
-Without `do`-notation or comprehensions, monadic composition degrades into nested closure pyramids. Native Rust operators (`?`, `async`/`await`, pattern matching) achieve linear control flow with direct compiler diagnostics and zero abstraction overhead.
-
-### 2.5 Ecosystem Cohesion
-
-Replacing standard library primitives with bespoke functional counterparts (`Maybe` for `Option`, `Either` for `Result`, `Id` for plain values) isolates code from standard ecosystem tooling, serialization frameworks, and async runtimes, creating conversion overhead at API boundaries.
-
-### 2.6 What Is Given Up
-
-Replacing `Reader`, `State`, and `Writer` with `&Context`, `&mut S`, and `&mut Buffer` sacrifices specific compositional properties:
-
-- **`Reader`:** Ambient dependency injection across arbitrary call stacks without parameter threading.
-- **`State`:** Reified, inspectable state transitions that can be paused, reordered, or replayed.
-- **`Writer`:** Decoupled log generation where callers dictate consumption strategy without branching at production sites.
-
-In idiomatic Rust, these guarantees rarely justify their runtime and ergonomic penalties (§2.1–§2.3). Rustica accepts this trade-off, restricting monadic composition to explicit domain models such as DSL interpretation (`Free`) and operational handler pipelines (`Program`).
-
----
-
-## 3. Core Library Identity
-
-Rustica maintains functional abstractions strictly where they solve concrete engineering problems absent from the standard library:
-
-| Component | Target Problem | Standard Library Contrast |
-| --- | --- | --- |
-| **`Validated<T, E>`** | Multi-error domain validation | Accumulates all constraint violations instead of short-circuiting on first failure like `Result`. |
-| **`Choice<T>`** | Priority & fallback execution | Statically non-empty target sequences with integrated multi-target error diagnostics (`try_each`, `try_each_validated`). |
-| **`Free<F, A>`** | DSL AST construction & multi-pass analysis | Reusable, inspectable computation tree for multi-pass interpretation and AST analysis with explicit `Then` sequencing and encapsulated type-erasure. |
-| **`Program<H, A>`** | Direct operational monad execution | Statically checked, single-threaded (`Box`-backed) handler pipelines with compile-time command-to-output enforcement, `Rc`/`RefCell` support, and trampoline evaluation. |
-| **Optics (`Lens`, `Prism`)** | Composable access into nested data | Pure, reusable paths for querying and immutably updating deeply nested structs and enum variants. |
-| **Algebraic Traits (`Semigroup`, `Monoid`)** | Generic combination and identity interfaces | Associative combination across concrete types, powering error accumulation in `Validated` and fallback chains in `Choice`. *(Categorical simulation traits removed in 0.19.0 in favor of native Rust idioms).* |
-
----
-
-## 4. Architectural Boundary Matrix
-
-This matrix guides component selection between standard Rust idioms and Rustica domain types:
-
-| Problem | Anti-Pattern (Deprecated) | Idiomatic Rust Standard | Rustica Domain Solution |
-| --- | --- | --- | --- |
-| State threading (§2.1) | `State<S, A>`, `StateT` | `&mut S` or `Fn(S) -> (A, S)` | *— not provided; use standard idiom* |
-| Environment sharing (§2.1) | `Reader<E, A>`, `ReaderT` | `&Context` / lexical closures | *— not provided; use standard idiom* |
-| Execution logging (§2.1) | `Writer<W, A>` | `&mut Buffer` / structured logging | *— not provided; use standard idiom* |
-| Deferred execution (§2.3) | `IO<A>` | Plain closures `\|\| ...` / `async` | *— not provided; use standard idiom* |
-| Boolean evaluation | `Predicate<A>` | Closures `\|x\| ...` / `&&`, `\|\|`, `!` | *— not provided; use standard idiom* |
-| Monoidal reduction | `Sum`, `Product`, `Min`, `Max` | `Iterator::sum`, `product`, `min`, `max` | *— not provided; use standard idiom* |
-| Primary / fallback tasks | Nested loops / `Choice::bind` | `Iterator::find_map` | `Choice::try_each` |
-| Fallback with full audit | Manual error accumulation loops | Explicit error vectors | `Choice::try_each_validated` |
-| Multi-field validation | `Result<T, Vec<E>>` (early bail) | `Result<T, E>` with `?` | `Validated<T, E>` |
-| Reusable DSL AST / Multi-run tree | Complex macro ASTs | Ad-hoc enum AST parser | `Free<F, A>` |
-| Static operational execution | Dynamic downcasting dispatch | Match loops over enums | `Program<H, A>` / `TryProgram<H, A, E>` |
-| Nested struct updates | Manual clone-and-assign | In-place mutable setters | `Lens::set`, `Lens::then` |
-| Deep enum branching | Nested `match` blocks | `if let` matching | `Prism::preview`, `Prism::then` |
-
----
-
-## 5. Summary
-
-Rustica delegates state, side effects, and control flow to native Rust primitives and the borrow checker. It focuses exclusively on domain gaps left unaddressed by the standard library (§2.6).
+| Domain Problem | Native Rust Baseline | Rustica Domain Solution | Key Distinction / Guarantee |
+| :--- | :--- | :--- | :--- |
+| **Multi-field validation** | `Result<T, E>` with `?` (early bail) | `Validated<T, E>` | Accumulates all constraint violations via `Semigroup` instead of short-circuiting. |
+| **Primary / fallback tasks** | `Iterator::find_map` | `Choice::try_each` | Statically non-empty target sequence with prioritized fallback. |
+| **Fallback with full audit** | Explicit error vectors | `Choice::try_each_validated` | Integrated multi-target error diagnostics. |
+| **Reusable DSL AST / Multi-run** | Ad-hoc enum AST parser | `Free<F, A>` | Multi-pass inspectable computation tree with explicit `Then` sequencing and encapsulated type erasure. |
+| **Static operational pipeline** | Match loops over enums | `Program<H, A>` / `TryProgram<H, A, E>` | Single-threaded (`Box`-backed) handler pipeline with compile-time command-to-output enforcement, `Rc`/`RefCell` support, and trampoline evaluation. |
+| **Nested struct updates** | In-place `&mut` setters | `Lens::set`, `Lens::then` | Composable pure updates without manual clone-and-assign. |
+| **Deep enum branching** | `if let` / `match` | `Prism::preview`, `Prism::then` | Composable partial optics for enum variants. |
+| **Generic combination** | Ad-hoc traits / `Iterator` folds | `Semigroup`, `Monoid` | Associative combination (`combine`) and identity (`empty`) powering `Validated` and `Choice`. |

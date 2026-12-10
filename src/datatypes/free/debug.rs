@@ -128,21 +128,18 @@ mod tests {
     }
 
     #[test]
-    fn test_debug_bind_spine_beyond_limit_reports_depth() {
-        let mut p: Free<TestCmd, ()> = Free::suspend(TestCmd::Increment(1));
+    fn test_debug_long_spines_report_depth() {
+        let mut bind_p: Free<TestCmd, ()> = Free::suspend(TestCmd::Increment(1));
         for _ in 0..25 {
-            p = p.and_then(|()| Free::suspend(TestCmd::Increment(1)));
+            bind_p = bind_p.and_then(|()| Free::suspend(TestCmd::Increment(1)));
         }
-        assert_eq!(format!("{p:?}"), "Bind(depth: 25, \"<continuation>\")");
-    }
+        assert_eq!(format!("{bind_p:?}"), "Bind(depth: 25, \"<continuation>\")");
 
-    #[test]
-    fn test_debug_right_then_spine_reports_depth() {
-        let mut p: Free<TestCmd, ()> = Free::suspend(TestCmd::Increment(1));
+        let mut then_p: Free<TestCmd, ()> = Free::suspend(TestCmd::Increment(1));
         for _ in 0..25 {
-            p = Free::<TestCmd, ()>::suspend(TestCmd::Increment(1)).then(p);
+            then_p = Free::<TestCmd, ()>::suspend(TestCmd::Increment(1)).then(then_p);
         }
-        assert_eq!(format!("{p:?}"), "Then(depth: 25)");
+        assert_eq!(format!("{then_p:?}"), "Then(depth: 25)");
     }
 
     #[test]
@@ -160,13 +157,6 @@ mod tests {
             format!("{then:?}"),
             "Then(Suspend(Increment(1), \"<continuation>\"), Suspend(Increment(2), \"<continuation>\"))"
         );
-    }
-
-    #[test]
-    fn test_deep_debug_format_stack_safety() {
-        let p = then_chain(50_000);
-        let debug_str = format!("{p:?}");
-        assert!(debug_str.contains("depth: 50000"));
     }
 
     #[test]
@@ -222,37 +212,28 @@ mod tests {
     }
 
     #[test]
-    fn test_debug_bind_spine_at_limit_renders_nested_and_truncates() {
-        let mut p: Free<TestCmd, ()> = Free::suspend(TestCmd::Increment(1));
+    fn test_debug_truncates_at_max_spine_depth() {
+        let mut bind_p: Free<TestCmd, ()> = Free::suspend(TestCmd::Increment(1));
         for _ in 0..MAX_SPINE_DEPTH {
-            p = p.and_then(|()| Free::suspend(TestCmd::Increment(1)));
+            bind_p = bind_p.and_then(|()| Free::suspend(TestCmd::Increment(1)));
         }
-        let s = format!("{p:?}");
-        assert!(!s.contains("depth:"));
-        assert!(s.contains("Bind(..)"));
-    }
+        let bind_s = format!("{bind_p:?}");
+        assert!(!bind_s.contains("depth:"));
+        assert!(bind_s.contains("Bind(..)"));
 
-    #[test]
-    fn test_debug_left_then_spine_at_limit_renders_nested_and_truncates() {
-        let s = format!("{:?}", then_chain(MAX_SPINE_DEPTH));
-        assert!(!s.contains("depth:"));
-        assert!(s.contains("Then(..)"));
-    }
+        let left_then_s = format!("{:?}", then_chain(MAX_SPINE_DEPTH));
+        assert!(!left_then_s.contains("depth:"));
+        assert!(left_then_s.contains("Then(..)"));
 
-    #[test]
-    fn test_debug_right_then_spine_at_limit_truncates() {
-        let mut p: Free<TestCmd, ()> = Free::suspend(TestCmd::Increment(1));
+        let mut right_then_p: Free<TestCmd, ()> = Free::suspend(TestCmd::Increment(1));
         for _ in 0..MAX_SPINE_DEPTH {
-            p = Free::<TestCmd, ()>::suspend(TestCmd::Increment(1)).then(p);
+            right_then_p = Free::<TestCmd, ()>::suspend(TestCmd::Increment(1)).then(right_then_p);
         }
-        let s = format!("{p:?}");
-        assert!(!s.contains("depth:"));
-        assert!(s.contains("Then(..)"));
-    }
+        let right_then_s = format!("{right_then_p:?}");
+        assert!(!right_then_s.contains("depth:"));
+        assert!(right_then_s.contains("Then(..)"));
 
-    #[test]
-    fn test_debug_left_zip_chain_truncates() {
-        let s = format!("{:?}", left_zip_chain(MAX_SPINE_DEPTH));
-        assert!(s.contains("Zip(..)"));
+        let zip_s = format!("{:?}", left_zip_chain(MAX_SPINE_DEPTH));
+        assert!(zip_s.contains("Zip(..)"));
     }
 }

@@ -10,26 +10,21 @@ Rustica provides zero-cost functional abstractions for idiomatic Rust.
 
 ## Overview
 
-- **Domain Modeling & Validation**: Multi-error accumulation (`Validated`) and prioritized fallback execution (`Choice`).
-- **Interpreter ASTs**: Free monad computation graphs (`Free`) and statically typed operational dispatch (`Program` / `TryProgram`).
-- **Optics**: Composable inspection and modification for product and sum types (`Lens`, `Prism`).
-- **Architectural Trade-offs**: Design rationale and boundaries in [docs/DESIGN_RATIONALE.md](docs/DESIGN_RATIONALE.md).
-- **Conventions & Standards**: Receiver and naming conventions in [docs/API_GUIDELINES.md](docs/API_GUIDELINES.md).
+Rustica delegates state, side effects, and control flow to native Rust primitives (`&mut`, `&`, `?`, `async`) and targets domain gaps absent from `std`.
+
+- **Architectural Trade-offs**: [docs/DESIGN_RATIONALE.md](docs/DESIGN_RATIONALE.md)
+- **Conventions & Standards**: [docs/API_GUIDELINES.md](docs/API_GUIDELINES.md)
+- **Migration Guides**: [docs/migration/README.md](docs/migration/README.md)
 
 ---
 
 ## Getting Started
 
-Add Rustica to `Cargo.toml`:
-
-```toml
-[dependencies]
-rustica = "0.22.0"
-# Optional feature bundle:
-# rustica = { version = "0.22.0", features = ["full"] } # serde, quickcheck
+```bash
+cargo add rustica
+# Optional feature bundle (serde, quickcheck):
+# cargo add rustica --features full
 ```
-
-Import common traits and types:
 
 ```rust
 use rustica::prelude::*;
@@ -39,53 +34,10 @@ use rustica::prelude::*;
 
 ## Core Features
 
-### 1. Algebraic Structures
-
-- **`Semigroup`**: Associative combination via `combine`.
-- **`Monoid`**: Identity elements and empty sequence aggregation via `empty` and `combine_all`.
-
-### 2. Core Data Types
-
-- **`Choice<T>`**: Guaranteed non-empty priority and fallback execution sequence (`try_each`, `try_each_validated`).
-- **`Validated<T, E>`**: Multi-error accumulation into `NonEmptyErrors<E>` with applicative zip and iterator collection.
-- **`Free<F, A>`**: Free monad DSL AST engine with explicit `Then` sequencing, bounded recursion, and stack-safe iterative execution (`run`, `try_run`).
-- **`Program<H, A>` / `TryProgram<H, A, E>`**: Single-threaded operational monads (`Box`-backed) with compile-time handler signatures, native `Rc`/`RefCell` support, and stack-safe trampoline evaluation.
-
-### 3. Optics
-
-- **`Lens`**: Composable borrowed views, setters, and modifiers for product types (`view`, `to_value`, `set`, `modify`, `then`).
-- **`Prism`**: Pattern matching optics for sum types (`preview`, `review`, `set`, `modify`, `then`).
-
----
-
-## Migration Guides
-
-Starting with **0.22.0**, the core API surface consolidation (0.14.0–0.22.0) is complete; no further sweeping API removals or large-scale breaking patches are planned.
-
-- [0.22.0 Migration Guide](./docs/migration/MIGRATION_v0.22.0.md): removal of APIs deprecated in 0.22.0 (`lift2`/`lift3`, `Validated::collect`/`sequence`, `Prism::set_with`/`modify_with`, `Choice::flatten`, `context_fn`, `operational::suspend`/`try_suspend`, `datatypes::error`)
-- [0.21.0 Migration Guide](./docs/migration/MIGRATION_v0.21.0.md): removal of deprecated compatibility APIs
-- [0.20.0 Migration Guide](./docs/migration/MIGRATION_v0.20.0.md): `no_std` migration, removal of deprecated APIs and `HashMap`/`HashSet` Semigroup impls
-- [0.19.0 Migration Guide](./docs/migration/MIGRATION_v0.19.0.md): Free monad restructuring (`enum` → `struct`, explicit `Then` AST node, internal type-erasure), operational monad single-threaded decoupling (`Send + Sync` removal for `Rc`/`RefCell`), removal of `PersistentVector` (`pvec`), categorical simulation traits (`HKT`, `Functor`, `Pure`, `Applicative`, `Monad`, `Foldable`), and `Prism::set_if_different`
-- [0.18.0 Migration Guide](./docs/migration/MIGRATION_v0.18.0.md): Removal of deprecated modules (Transformers, Effect Monads, Category, Wrappers, Legacy Errors)
-- [0.17.0 Migration Guide](./docs/migration/MIGRATION_v0.17.0.md): Deprecation of monad transformers, effect monads, category morphisms, and wrapper types in favor of standard library idioms
-- [0.16.0 Migration Guide](./docs/migration/MIGRATION_v0.16.0.md): Choice fallback semantics, receiver alignment, optics laws, Bifunctor deprecation
-- [0.15.0 Migration Guide](./docs/migration/MIGRATION_v0.15.0.md): RRB tree integrity and panic context
-- [0.14.0 Migration Guide](./docs/migration/MIGRATION_v0.14.0.md): Surface reduction and compile-time base monad enforcement
-
----
-
-## Development and CI
-
-Rustica requires Rust 1.88.0 or newer.
-
-```bash
-cargo fmt --all -- --check
-cargo clippy --all-targets --all-features --locked -- -D warnings
-cargo test --all-features --locked
-cargo package --all-features --locked
-```
-
-PRs run read-only quality, platform, and MSRV checks. Releases publish automatically from verified `v*` tags with SLSA provenance. Report vulnerabilities via [SECURITY.md](.github/SECURITY.md).
+- **Algebraic Structures**: [`Semigroup`](docs/traits/semigroup.md), [`Monoid`](docs/traits/monoid.md)
+- **Validation & Fallback**: [`Validated`](docs/datatypes/validated.md), [`Choice`](docs/datatypes/choice.md)
+- **Interpreter ASTs**: [`Free`](docs/datatypes/free.md), [`Program` / `TryProgram`](docs/datatypes/operational.md)
+- **Optics**: [`Lens`](docs/datatypes/lens.md), [`Prism`](docs/datatypes/prism.md)
 
 ---
 
@@ -140,25 +92,28 @@ let program = Add(10).suspend().then(Add(5).suspend()).then(Get.suspend());
 let mut calc = Calculator(0);
 assert_eq!(program.run(&mut calc), 15);
 
-// Reusable AST with Free Monad
-use rustica::datatypes::free::{AnyValue, Free};
-use std::sync::Arc;
+// Reusable multi-pass AST with Free Monad
+use rustica::datatypes::free::{any_value, Free};
 
 #[derive(Clone, Debug, PartialEq)]
 enum Op { Log(&'static str) }
 
 let free_prog: Free<Op, ()> =
     Free::<Op, ()>::suspend(Op::Log("run1")).then(Free::suspend(Op::Log("run2")));
+
 let mut entries = Vec::new();
 free_prog.run(|op| {
     match op { Op::Log(msg) => entries.push(msg) }
-    Arc::new(()) as AnyValue
+    any_value(())
 });
 assert_eq!(entries, vec!["run1", "run2"]);
+
+let mut count = 0;
+free_prog.run(|_| {
+    count += 1;
+    any_value(())
+});
+assert_eq!(count, 2);
 ```
 
----
-
-## License
-
-Licensed under Apache License, Version 2.0.
+Report vulnerabilities via [SECURITY.md](.github/SECURITY.md).

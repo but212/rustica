@@ -1,7 +1,7 @@
 #[path = "support/harness.rs"]
 pub mod harness;
 
-use harness::{Harness, TrackingAllocator};
+use harness::TrackingAllocator;
 
 #[global_allocator]
 static GLOBAL: TrackingAllocator = TrackingAllocator;
@@ -27,14 +27,12 @@ use datatypes::prism::prism_benchmarks;
 use datatypes::validated::validated_benchmarks;
 
 fn main() {
-    let harness = Harness::new();
-
-    validated_benchmarks(&harness);
-    lens_benchmarks(&harness);
-    prism_benchmarks(&harness);
-    free_benchmarks(&harness);
-    operational_benchmarks(&harness);
-    choice_benchmarks(&harness);
-    monad_comparison_benchmarks(&harness);
-    context_error_benchmarks(&harness);
+    validated_benchmarks();
+    lens_benchmarks();
+    prism_benchmarks();
+    free_benchmarks();
+    operational_benchmarks();
+    choice_benchmarks();
+    monad_comparison_benchmarks();
+    context_error_benchmarks();
 }

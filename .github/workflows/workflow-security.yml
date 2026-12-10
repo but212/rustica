@@ -2,17 +2,15 @@ name: Workflow Security
 
 on:
   push:
-    branches: [main, develop]
+    branches: [main]
     paths:
       - ".github/workflows/**"
-      - ".github/scripts/**"
-      - ".github/dependabot.yml"
+      - ".github/actions/**"
   pull_request:
-    branches: [main, develop]
+    branches: [main]
     paths:
       - ".github/workflows/**"
-      - ".github/scripts/**"
-      - ".github/dependabot.yml"
+      - ".github/actions/**"
   schedule:
     - cron: "30 0 * * 0"
 

@@ -1,9 +1,9 @@
-use crate::harness::Harness;
+use crate::harness::BenchGroup;
 use rustica::datatypes::choice::Choice;
 use std::hint::black_box;
 
-pub fn choice_benchmarks(harness: &Harness) {
-    let mut group = harness.benchmark_group("Choice");
+pub fn choice_benchmarks() {
+    let mut group = BenchGroup::new("Choice");
 
     let choice_endpoints = Choice::new(
         "primary.api.com",

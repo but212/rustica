@@ -49,9 +49,6 @@ assert_eq!(updated, Status::Pending(8));
 
 ## Key Features
 
-- **Borrowed Preview**: Borrows focus directly (`preview(&s) -> Option<&A>`).
-- **Owned Extraction**: Clones focus per `C-CONV` (`to_value(&s) -> Option<A>`).
-- **Bidirectional**: Constructs sum types from variant focus (`review(a) -> S`).
 - **Short-Circuiting**: `set` and `modify` return `source` unchanged when values match under `PartialEq`.
 - **Composable**: `then` chains prisms across nested sum types and requires the intermediate focus type to be `'static`.
 

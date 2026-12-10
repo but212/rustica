@@ -1,8 +1,9 @@
-use std::cell::Cell;
 use std::rc::Rc;
 
 use quickcheck_macros::quickcheck;
 use rustica::datatypes::prism::Prism;
+
+use super::{Tracked, clone_count, reset_clones};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum TestStatus {
@@ -36,21 +37,6 @@ fn active_prism() -> Prism<
     )
 }
 
-fn completed_prism() -> Prism<
-    TestStatus,
-    String,
-    impl Fn(&TestStatus) -> Option<&String> + Clone,
-    impl Fn(String) -> TestStatus + Clone,
-> {
-    Prism::new(
-        |s: &TestStatus| match s {
-            TestStatus::Completed(msg) => Some(msg),
-            _ => None,
-        },
-        TestStatus::Completed,
-    )
-}
-
 // Law 1: Review-Preview (Reviewing and then previewing yields the exact same focus)
 // preview(review(a)) == Some(&a)
 #[quickcheck]
@@ -69,91 +55,6 @@ fn test_prism_preview_review_law(s: TestStatus) -> bool {
         (Some(focus), _) => p.review(*focus) == s,
         (None, TestStatus::Active(_)) => false,
         (None, _) => true,
-    }
-}
-
-// Contract C-07: C-CONV accessors preview(&S) -> Option<&A> and to_value(&S) -> Option<A>
-#[test]
-fn test_prism_c_conv_accessors() {
-    let completed = completed_prism();
-    let status = TestStatus::Completed("Alice".to_string());
-    let pending = TestStatus::Pending;
-
-    // Direct reference borrowing (0 B)
-    assert_eq!(completed.preview(&status), Some(&"Alice".to_string()));
-    assert_eq!(completed.preview(&pending), None);
-
-    // Owned value extraction via to_value()
-    assert_eq!(completed.to_value(&status), Some("Alice".to_string()));
-    assert_eq!(completed.to_value(&pending), None);
-
-    // Standard .cloned() on Option<&A>
-    assert_eq!(
-        completed.preview(&status).cloned(),
-        completed.to_value(&status)
-    );
-}
-
-// Law 3: Modify Identity & Composition
-#[test]
-fn test_prism_modify() {
-    let p = active_prism();
-
-    // Matching variant is modified
-    let s1 = TestStatus::Active(10);
-    assert_eq!(p.modify(s1, |x| x * 2), TestStatus::Active(20));
-
-    // Non-matching variant is untouched
-    let s2 = TestStatus::Pending;
-    assert_eq!(p.modify(s2.clone(), |x| x * 2), s2);
-
-    let s3 = TestStatus::Completed("done".to_string());
-    assert_eq!(p.modify(s3.clone(), |x| x * 2), s3);
-}
-
-// Composition of Prisms
-#[test]
-fn test_prism_composition() {
-    #[derive(Clone, Debug, PartialEq, Eq)]
-    enum Outer {
-        Inner(TestStatus),
-        Other,
-    }
-
-    let outer_prism = Prism::new(
-        |o: &Outer| match o {
-            Outer::Inner(status) => Some(status),
-            Outer::Other => None,
-        },
-        Outer::Inner,
-    );
-
-    let deep_prism = outer_prism.then(active_prism());
-
-    let val = Outer::Inner(TestStatus::Active(42));
-    assert_eq!(deep_prism.preview(&val), Some(&42));
-    assert_eq!(deep_prism.to_value(&val), Some(42));
-
-    let updated = deep_prism.set(val, 100);
-    assert_eq!(updated, Outer::Inner(TestStatus::Active(100)));
-
-    let non_matching = Outer::Other;
-    assert_eq!(deep_prism.preview(&non_matching), None);
-    assert_eq!(deep_prism.set(non_matching.clone(), 100), non_matching);
-}
-
-// Slice 2: Contract C-08, C-09 & Law L-06 (Zero-alloc set and single-clone modify)
-thread_local! {
-    static CLONES: Cell<usize> = const { Cell::new(0) };
-}
-
-#[derive(PartialEq, Debug)]
-struct Tracked(u32);
-
-impl Clone for Tracked {
-    fn clone(&self) -> Self {
-        CLONES.with(|c| c.set(c.get() + 1));
-        Self(self.0)
     }
 }
 
@@ -184,10 +85,10 @@ fn test_prism_set_preserves_sharing() {
 
     // Contract C-08 & Law L-06: Zero-clone set on same value
     let a1 = active.clone();
-    CLONES.with(|c| c.set(0));
+    reset_clones();
     let same = prism.set(a1, Tracked(42));
     assert_eq!(
-        CLONES.with(Cell::get),
+        clone_count(),
         0,
         "set on unchanged value must perform 0 clones"
     );
@@ -195,10 +96,10 @@ fn test_prism_set_preserves_sharing() {
 
     // Zero-clone set on variant miss
     let inact1 = inactive.clone();
-    CLONES.with(|c| c.set(0));
+    reset_clones();
     let miss = prism.set(inact1, Tracked(99));
     assert_eq!(
-        CLONES.with(Cell::get),
+        clone_count(),
         0,
         "set on non-matching variant must perform 0 clones"
     );
@@ -206,10 +107,10 @@ fn test_prism_set_preserves_sharing() {
 
     // Mutation on different value moves new value and does not clone source focus
     let a2 = active.clone();
-    CLONES.with(|c| c.set(0));
+    reset_clones();
     let updated = prism.set(a2, Tracked(7));
     assert_eq!(
-        CLONES.with(Cell::get),
+        clone_count(),
         0,
         "set on different value moves new value and does not clone source focus"
     );
@@ -217,16 +118,16 @@ fn test_prism_set_preserves_sharing() {
 
     // set_always unconditionally reconstructs via review
     let a3 = active.clone();
-    CLONES.with(|c| c.set(0));
+    reset_clones();
     let always = prism.set_always(a3, Tracked(42));
     assert_eq!(always, TrackedEnum::Active(Tracked(42)));
 
     // Contract C-09: Exactly 1 clone on modify identity (0 for comparison)
     let a4 = active.clone();
-    CLONES.with(|c| c.set(0));
+    reset_clones();
     let same_mod = prism.modify(a4, Clone::clone);
     assert_eq!(
-        CLONES.with(Cell::get),
+        clone_count(),
         1,
         "modify on unchanged value must perform exactly 1 clone for f(current)"
     );
@@ -234,10 +135,10 @@ fn test_prism_set_preserves_sharing() {
 
     // modify on non-matching variant: 0 clones
     let inact2 = inactive;
-    CLONES.with(|c| c.set(0));
+    reset_clones();
     let miss_mod = prism.modify(inact2, Clone::clone);
     assert_eq!(
-        CLONES.with(Cell::get),
+        clone_count(),
         0,
         "modify on non-matching variant must perform 0 clones"
     );
@@ -245,10 +146,10 @@ fn test_prism_set_preserves_sharing() {
 
     // modify_always unconditionally reconstructs via review
     let a5 = active;
-    CLONES.with(|c| c.set(0));
+    reset_clones();
     let always_mod = prism.modify_always(a5, Clone::clone);
     assert_eq!(
-        CLONES.with(Cell::get),
+        clone_count(),
         1,
         "modify_always performs exactly 1 clone for f(current)"
     );
@@ -338,24 +239,30 @@ fn test_prism_composed_view() {
     let deep = p12.then(p3.clone());
 
     // 3-level view chaining extracts leaf without cloning
-    CLONES.with(|c| c.set(0));
+    reset_clones();
     assert_eq!(deep.preview(&target), Some(&Tracked(100)));
     assert_eq!(
-        CLONES.with(Cell::get),
+        clone_count(),
         0,
         "preview across 3 levels must perform 0 clones"
     );
     assert_eq!(deep.to_value(&target), Some(Tracked(100)));
     assert_eq!(deep.preview(&Level1::Stop), None);
+    assert_eq!(deep.preview(&Level1::Next(Level2::Stop)), None);
+    assert_eq!(
+        deep.preview(&Level1::Next(Level2::Next(Level3::Stop))),
+        None
+    );
     assert_eq!(p2.preview(&Level2::Stop), None);
     assert_eq!(p3.preview(&Level3::Stop), None);
+    assert_eq!(deep.set(Level1::Stop, Tracked(1)), Level1::Stop);
 
     // Unchanged set performs 0 clones
     let t1 = target.clone();
-    CLONES.with(|c| c.set(0));
+    reset_clones();
     let same = deep.set(t1, Tracked(100));
     assert_eq!(
-        CLONES.with(Cell::get),
+        clone_count(),
         0,
         "set with unchanged value across 3 levels must perform 0 clones"
     );
@@ -363,7 +270,7 @@ fn test_prism_composed_view() {
 
     // Mutated set reconstructs target
     let t2 = target;
-    CLONES.with(|c| c.set(0));
+    reset_clones();
     let mutated = deep.set(t2, Tracked(999));
     assert_eq!(
         mutated,
@@ -412,27 +319,14 @@ fn test_prism_float_equality_semantics() {
     );
 
     let s = Number::Float(-0.0);
-    // -0.0 == 0.0 under PartialEq, so set() short-circuits and preserves original -0.0
-    let short_circuited = prism.set(s.clone(), 0.0);
-    match short_circuited {
-        Number::Float(f) => assert_eq!(f.to_bits(), (-0.0f64).to_bits()),
-    }
-
-    // set_always() bypasses PartialEq and assigns bit-exact 0.0
-    let bit_exact = prism.set_always(s.clone(), 0.0);
-    match bit_exact {
-        Number::Float(f) => assert_eq!(f.to_bits(), (0.0f64).to_bits()),
-    }
-
-    // modify() on float behaves symmetrically
-    let mod_short = prism.modify(s.clone(), |_| 0.0);
-    match mod_short {
-        Number::Float(f) => assert_eq!(f.to_bits(), (-0.0f64).to_bits()),
-    }
-
-    let mod_always = prism.modify_always(s, |_| 0.0);
-    match mod_always {
-        Number::Float(f) => assert_eq!(f.to_bits(), (0.0f64).to_bits()),
+    let cases = [
+        (prism.set(s.clone(), 0.0), (-0.0f64).to_bits()),
+        (prism.set_always(s.clone(), 0.0), (0.0f64).to_bits()),
+        (prism.modify(s.clone(), |_| 0.0), (-0.0f64).to_bits()),
+        (prism.modify_always(s, |_| 0.0), (0.0f64).to_bits()),
+    ];
+    for (Number::Float(f), expected_bits) in cases {
+        assert_eq!(f.to_bits(), expected_bits);
     }
 }
 

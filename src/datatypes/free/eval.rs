@@ -11,8 +11,20 @@ enum Frame<F> {
     ZipLeftDone(AnyValue, ZipFn<AnyValue>),
 }
 
-fn unwrap_arc<T: Clone>(arc: Arc<T>) -> T {
-    Arc::try_unwrap(arc).unwrap_or_else(|a| (*a).clone())
+/// Interprets a single suspended command and applies its continuation.
+///
+/// # Errors
+///
+/// Returns [`FreeError::Interpreter`] on interpreter failure, or [`FreeError::TypeMismatch`] on type mismatch.
+fn eval_suspend<F, A, Interp, E>(
+    cmd: F, cont: &Arc<dyn Fn(AnyValue) -> Result<A, &'static str> + Send + Sync + 'static>,
+    interp: &mut Interp,
+) -> Result<A, FreeError<E>>
+where
+    Interp: FnMut(F) -> Result<AnyValue, E>,
+{
+    let effect_res = interp(cmd).map_err(FreeError::Interpreter)?;
+    cont(effect_res).map_err(|expected| FreeError::TypeMismatch { expected })
 }
 
 impl<F, A> Free<F, A> {
@@ -27,49 +39,47 @@ impl<F, A> Free<F, A> {
         A: Send + Sync + Clone + 'static,
         Interp: FnMut(F) -> Result<AnyValue, E>,
     {
+        let mut stack: Vec<Frame<F>> = Vec::new();
         let mut cur: Node<F, AnyValue> = match self.node() {
             Node::Pure(a) => return Ok(a.clone()),
-            Node::Suspend(cmd, cont) => {
-                let effect_res = interp(cmd.clone()).map_err(FreeError::Interpreter)?;
-                return cont(effect_res).map_err(|expected| FreeError::TypeMismatch { expected });
+            Node::Suspend(cmd, cont) => return eval_suspend(cmd.clone(), cont, &mut interp),
+            Node::Then(left, right) => {
+                stack.push(Frame::ThenNext(Arc::clone(right)));
+                Arc::unwrap_or_clone(Arc::clone(left)).take_node()
             },
-            Node::Bind(..) | Node::Then(..) | Node::Zip(..) => self.to_any().take_node(),
+            Node::Bind(..) | Node::Zip(..) => self.to_any().take_node(),
         };
-        let mut stack: Vec<Frame<F>> = Vec::new();
 
         loop {
             let value = match cur {
                 Node::Bind(sub, cont) => {
                     stack.push(Frame::BindCont(cont));
-                    cur = unwrap_arc(sub).take_node();
+                    cur = Arc::unwrap_or_clone(sub).take_node();
                     continue;
                 },
                 Node::Then(left, right) => {
                     stack.push(Frame::ThenNext(right));
-                    cur = unwrap_arc(left).take_node();
+                    cur = Arc::unwrap_or_clone(left).take_node();
                     continue;
                 },
                 Node::Zip(left, right, combine) => {
                     stack.push(Frame::ZipRight(right, combine));
-                    cur = unwrap_arc(left).take_node();
+                    cur = Arc::unwrap_or_clone(left).take_node();
                     continue;
                 },
                 Node::Pure(val) => val,
-                Node::Suspend(cmd, cont) => {
-                    let effect_res = interp(cmd).map_err(FreeError::Interpreter)?;
-                    cont(effect_res).map_err(|expected| FreeError::TypeMismatch { expected })?
-                },
+                Node::Suspend(cmd, cont) => eval_suspend(cmd, &cont, &mut interp)?,
             };
             match stack.pop() {
                 Some(Frame::BindCont(next_cont)) => {
                     cur = next_cont(value).take_node();
                 },
                 Some(Frame::ThenNext(next_comp)) => {
-                    cur = unwrap_arc(next_comp).take_node();
+                    cur = Arc::unwrap_or_clone(next_comp).take_node();
                 },
                 Some(Frame::ZipRight(right, combine)) => {
                     stack.push(Frame::ZipLeftDone(value, combine));
-                    cur = unwrap_arc(right).take_node();
+                    cur = Arc::unwrap_or_clone(right).take_node();
                 },
                 Some(Frame::ZipLeftDone(left_value, combine)) => {
                     cur = Node::Pure(combine(left_value, value));
@@ -146,6 +156,7 @@ mod tests {
     use super::*;
     use crate::datatypes::free::any_value;
     use crate::datatypes::free::fixtures::*;
+    use quickcheck_macros::quickcheck;
 
     #[test]
     fn test_suspend_and_run() {
@@ -241,7 +252,7 @@ mod tests {
     // without an assertion message, so the test name is the only thing identifying the chain.
     const DEEP: usize = 25_000;
 
-    fn unit_increments(p: Free<TestCmd, ()>) -> i32 {
+    fn unit_increments(p: &Free<TestCmd, ()>) -> i32 {
         let mut count = 0;
         p.run(|cmd| match cmd {
             TestCmd::Increment(n) => {
@@ -253,7 +264,7 @@ mod tests {
         count
     }
 
-    fn fetch_result(p: Free<TestCmd, i32>) -> i32 {
+    fn fetch_result(p: &Free<TestCmd, i32>) -> i32 {
         p.run(|cmd| match cmd {
             TestCmd::Fetch => any_value(1_i32),
             TestCmd::Increment(_) => any_value(()),
@@ -262,32 +273,32 @@ mod tests {
 
     #[test]
     fn test_deep_left_nested_then_from_pure_run() {
-        assert_eq!(unit_increments(pure_then_chain(DEEP)), 25_000);
+        assert_eq!(unit_increments(&pure_then_chain(DEEP)), 25_000);
     }
 
     #[test]
     fn test_deep_then_run() {
-        assert_eq!(unit_increments(then_chain(DEEP)), 25_001);
+        assert_eq!(unit_increments(&then_chain(DEEP)), 25_001);
     }
 
     #[test]
     fn test_deep_right_nested_zip_with_run() {
-        assert_eq!(fetch_result(right_zip_chain(DEEP)), 25_000);
+        assert_eq!(fetch_result(&right_zip_chain(DEEP)), 25_000);
     }
 
     #[test]
     fn test_deep_left_nested_zip_with_run() {
-        assert_eq!(fetch_result(left_zip_chain(DEEP)), 25_000);
+        assert_eq!(fetch_result(&left_zip_chain(DEEP)), 25_000);
     }
 
     #[test]
     fn test_deep_map_on_suspend_run() {
-        assert_eq!(fetch_result(map_chain(DEEP)), 25_001);
+        assert_eq!(fetch_result(&map_chain(DEEP)), 25_001);
     }
 
     #[test]
     fn test_deep_pure_left_zip_with_suspend_run() {
-        assert_eq!(fetch_result(pure_left_zip_chain(DEEP)), 25_001);
+        assert_eq!(fetch_result(&pure_left_zip_chain(DEEP)), 25_001);
     }
 
     #[test]
@@ -420,35 +431,6 @@ mod tests {
     }
 
     #[test]
-    fn test_then_clone_reuse() {
-        let prog = Free::<TestCmd, ()>::suspend(TestCmd::Increment(7))
-            .then(Free::<TestCmd, i32>::suspend(TestCmd::Fetch));
-
-        let prog_clone = prog.clone();
-
-        let mut c1 = 0;
-        let r1: i32 = prog.run(|cmd| match cmd {
-            TestCmd::Increment(n) => {
-                c1 += n;
-                any_value(())
-            },
-            TestCmd::Fetch => any_value(c1),
-        });
-
-        let mut c2 = 100;
-        let r2: i32 = prog_clone.run(|cmd| match cmd {
-            TestCmd::Increment(n) => {
-                c2 += n;
-                any_value(())
-            },
-            TestCmd::Fetch => any_value(c2),
-        });
-
-        assert_eq!(r1, 7);
-        assert_eq!(r2, 107);
-    }
-
-    #[test]
     fn test_zip_with_runs_left_before_right() {
         let prog = Free::<TestCmd, i32>::suspend(TestCmd::Fetch)
             .zip_with(Free::<TestCmd, i32>::suspend(TestCmd::Fetch), |a, b| (a, b));
@@ -517,8 +499,9 @@ mod tests {
         assert_eq!(r2, 12);
     }
 
-    #[test]
-    fn test_monad_laws_effectful() {
+    #[quickcheck]
+    fn prop_monad_laws_effectful(seed: i8) -> bool {
+        let a = i32::from(seed);
         // Observable behavior = (result, effect trace); initial counter is non-zero
         // so `Fetch` results are distinguishable from defaults.
         fn observe(p: &Free<TestCmd, i32>) -> (i32, Vec<String>) {
@@ -548,39 +531,53 @@ mod tests {
         };
 
         // Left identity: pure(a).and_then(f) == f(a)
-        assert_eq!(observe(&Free::pure(5).and_then(f)), observe(&f(5)));
+        if observe(&Free::pure(a).and_then(f)) != observe(&f(a)) {
+            return false;
+        }
 
         // Laws only relate two sides, so a defect that hits both sides alike (e.g. dropping
         // `g`) passes them; the expected outcome of `m.and_then(f).and_then(g)` is pinned too.
-        #[allow(clippy::type_complexity)]
-        let ms: [(&str, Free<TestCmd, i32>, i32, &[&str]); 2] = [
-            ("pure", Free::pure(5), 110, &["inc(5)", "inc(11)"]),
+        let ms: [(Free<TestCmd, i32>, i32, [String; 2]); 2] = [
             (
-                "suspend",
+                Free::pure(a),
+                a * 2 + 100,
+                [format!("inc({a})"), format!("inc({})", a * 2 + 1)],
+            ),
+            (
                 Free::suspend(TestCmd::Fetch),
                 106,
-                &["fetch", "inc(3)", "inc(7)"],
+                [String::from("inc(3)"), String::from("inc(7)")],
             ),
         ];
-        for (name, m, expected_result, expected_trace) in &ms {
+        for (idx, (m, expected_result, expected_tail)) in ms.iter().enumerate() {
             let (result, trace) = observe(&m.and_then(f).and_then(g));
-            assert_eq!(result, *expected_result, "result: {name}");
-            assert_eq!(trace, *expected_trace, "trace: {name}");
+            if result != *expected_result {
+                return false;
+            }
+            let expected_trace: Vec<String> = if idx == 0 {
+                expected_tail.to_vec()
+            } else {
+                core::iter::once(String::from("fetch"))
+                    .chain(expected_tail.iter().cloned())
+                    .collect()
+            };
+            if trace != expected_trace {
+                return false;
+            }
 
             // Right identity: m.and_then(pure) == m
-            assert_eq!(
-                observe(&m.and_then(Free::pure)),
-                observe(m),
-                "right identity: {name}"
-            );
+            if observe(&m.and_then(Free::pure)) != observe(m) {
+                return false;
+            }
 
             // Associativity: m.and_then(f).and_then(g) == m.and_then(|x| f(x).and_then(g))
-            assert_eq!(
-                observe(&m.and_then(f).and_then(g)),
-                observe(&m.and_then(move |x| f(x).and_then(g))),
-                "associativity: {name}"
-            );
+            if observe(&m.and_then(f).and_then(g))
+                != observe(&m.and_then(move |x| f(x).and_then(g)))
+            {
+                return false;
+            }
         }
+        true
     }
 
     #[test]

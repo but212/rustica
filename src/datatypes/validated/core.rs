@@ -16,6 +16,7 @@ impl<E> NonEmptyErrors<E> {
         Self(vec![first])
     }
 
+    #[cfg(any(test, feature = "quickcheck"))]
     pub(crate) fn try_from_vec(errors: Vec<E>) -> Option<Self> {
         (!errors.is_empty()).then_some(Self(errors))
     }
@@ -53,7 +54,7 @@ impl<E> NonEmptyErrors<E> {
     where
         E: Clone,
     {
-        (!slice.is_empty()).then_some(Self(slice.to_vec()))
+        (!slice.is_empty()).then(|| Self(slice.to_vec()))
     }
 
     /// Converts into a `Vec<E>`.
@@ -280,13 +281,6 @@ impl<T, E> Validated<T, E> {
         }
     }
 
-    pub(crate) fn into_error_opt(self) -> Option<NonEmptyErrors<E>> {
-        match self {
-            Self::Valid(_) => None,
-            Self::Invalid(es) => Some(es),
-        }
-    }
-
     /// Returns the inner value.
     ///
     /// # Panics
@@ -306,10 +300,7 @@ impl<T, E> Validated<T, E> {
 
     /// Returns the inner value or `default`.
     pub fn unwrap_or(self, default: T) -> T {
-        match self {
-            Self::Valid(x) => x,
-            Self::Invalid(_) => default,
-        }
+        self.into_option().unwrap_or(default)
     }
 
     /// Returns the error collection.
@@ -374,10 +365,7 @@ impl<T, E> Validated<T, E> {
     where
         F: FnOnce() -> E,
     {
-        match option {
-            Some(value) => Self::Valid(value),
-            None => Self::invalid(error_fn()),
-        }
+        option.map_or_else(|| Self::invalid(error_fn()), |value| Self::Valid(value))
     }
 }
 
@@ -460,10 +448,12 @@ mod tests {
     #[test]
     fn test_value_and_error_extraction() {
         let valid: Validated<i32, &str> = Validated::valid(42);
+        assert!(!valid.is_invalid());
         assert_eq!(valid.clone().into_value(), Ok(42));
         assert_eq!(valid.into_error_payload(), Err(42));
 
         let invalid: Validated<i32, &str> = Validated::invalid("err");
+        assert!(invalid.is_invalid());
         assert_eq!(
             invalid.clone().into_value(),
             Err(NonEmptyErrors::new("err"))
@@ -477,11 +467,19 @@ mod tests {
         let vec_out: Vec<String> = errors.clone().into_vec();
         assert_eq!(vec_out, vec!["first".to_string()]);
 
-        // PartialEq contracts
-        assert_eq!(errors, vec!["first".to_string()]);
-        assert_eq!(errors, ["first".to_string()][..]);
-        assert_eq!(errors, &["first".to_string()][..]);
-        assert_eq!(errors, ["first".to_string()]);
+        // PartialEq contracts (equality and inequality across slice/vec/array)
+        let num_errors = NonEmptyErrors::try_from_iter([1, 2]).expect("non-empty");
+        let other = [1, 3];
+        let other_ref: &[i32] = &other;
+        let same_ref: &[i32] = &[1, 2];
+        assert_ne!(num_errors, other[..]);
+        assert_ne!(num_errors, other_ref);
+        assert_ne!(num_errors, other.to_vec());
+        assert_ne!(num_errors, other);
+        assert_eq!(num_errors, [1, 2][..]);
+        assert_eq!(num_errors, same_ref);
+        assert_eq!(num_errors, alloc::vec![1, 2]);
+        assert_eq!(num_errors, [1, 2]);
 
         // Semigroup contract
         let other = NonEmptyErrors::new("second".to_string());
@@ -498,7 +496,7 @@ mod tests {
     #[test]
     fn test_non_empty_errors_deref_mut() {
         let mut errors = NonEmptyErrors::new("a".to_string());
-        errors.push("b".to_string());
+        errors.extend(["b".to_string()]);
         assert_eq!(errors.len(), 2);
         assert!(!errors.is_empty());
 
@@ -577,30 +575,6 @@ mod tests {
     }
 
     #[test]
-    fn non_empty_errors_slice_comparisons_detect_inequality() {
-        let errors = NonEmptyErrors::try_from_iter([1, 2]).expect("non-empty");
-        let other = [1, 3];
-        let other_ref: &[i32] = &other;
-        let same_ref: &[i32] = &[1, 2];
-
-        assert!(errors != other[..]);
-        assert!(errors != other_ref);
-        assert!(errors != other.to_vec());
-        assert!(errors != other);
-
-        assert!(errors == [1, 2][..]);
-        assert!(errors == same_ref);
-        assert!(errors == alloc::vec![1, 2]);
-        assert!(errors == [1, 2]);
-    }
-
-    #[test]
-    fn validated_is_invalid_false_for_valid() {
-        assert!(!Validated::<i32, &str>::valid(1).is_invalid());
-        assert!(Validated::<i32, &str>::invalid("e").is_invalid());
-    }
-
-    #[test]
     fn arbitrary_generates_multi_error_and_shrinks() {
         use quickcheck::{Arbitrary, Gen};
 
@@ -613,7 +587,7 @@ mod tests {
 
         let errs = NonEmptyErrors::from_first_and_iter(100, [200]);
         let err_shrinks: Vec<_> = errs.shrink().collect();
-        assert!(!err_shrinks.is_empty());
+        assert_ne!(err_shrinks, [] as [NonEmptyErrors<i32>; 0]);
         assert!(err_shrinks.iter().all(|e| !e.is_empty()));
         assert!(err_shrinks.iter().any(|e| e.len() == 1));
         assert!(err_shrinks.iter().any(|e| e[0] < 100));
@@ -636,7 +610,7 @@ mod tests {
             Validated::<i32, i32>::Invalid(NonEmptyErrors::from_first_and_iter(100, [200]))
                 .shrink()
                 .collect();
-        assert!(!invalid_shrinks.is_empty());
+        assert_ne!(invalid_shrinks, [] as [Validated<i32, i32>; 0]);
         assert!(invalid_shrinks.iter().all(|v| !v.error_slice().is_empty()));
         assert!(invalid_shrinks.iter().any(|v| v.error_slice().len() == 1));
         assert!(invalid_shrinks.iter().any(|v| v.error_slice()[0] < 100));

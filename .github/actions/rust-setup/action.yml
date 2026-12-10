@@ -1,0 +1,28 @@
+name: Setup Rust Workspace
+description: Checkout repository, install Rust toolchain, and configure cargo cache.
+
+inputs:
+  toolchain:
+    description: Rust toolchain to install
+    required: false
+    default: stable
+  components:
+    description: Comma-separated rustup components to install
+    required: false
+    default: ""
+  cache-targets:
+    description: Whether Swatinem/rust-cache should cache target artifacts
+    required: false
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+      with:
+        toolchain: ${{ inputs.toolchain }}
+        components: ${{ inputs.components }}
+
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        cache-targets: ${{ inputs.cache-targets }}

@@ -6,6 +6,14 @@
 
 - **`NonEmptyErrors` & `Validated` `Arbitrary` Shrinking**: Implemented `quickcheck::Arbitrary` (including `shrink`) for `NonEmptyErrors<E>` and added `shrink` for `Validated<T, E>` under the `quickcheck` feature, generating and shrinking multi-error values while preserving the non-empty error invariant.
 
+### Changed
+
+- **`Free::zip_with` Pure Right-Operand Short-Circuiting**: When `other` is `Pure`, `Free::zip_with` now maps `self` directly instead of constructing a `Zip` AST node, matching the existing `self` pure fast path.
+- **`Free` & `TryProgram` Trampoline Dispatch**: `Free` evaluation dispatches `Node::Then` roots directly onto the trampoline stack without `to_any()` conversion and replaces the custom `unwrap_arc` helper with `Arc::unwrap_or_clone`; `TryProgram::try_run` returns `Node::Pure` roots directly without `into_any()` or stack allocation.
+- **Internal Simplification & Module Consolidation**:
+  - Unified `Choice::try_each` and `Choice::try_each_validated` via `try_each_with`; delegated `Choice::{iter, try_flatten, Default}` and `Validated::{map_err, unwrap_or, recover_with}` to existing primitives; simplified `Validated::FromIterator` to a single `Result<Vec<T>, NonEmptyErrors<E>>` accumulator and `TryProgram` `Drop` to reuse a single `pending` stack.
+  - Consolidated `operational::{program, debug}` into `operational/{mod, eval}.rs`, `traits/{semigroup, monoid}` into `traits/mod.rs`, and `tests/context_error_tests.rs` into `src/error/mod.rs` unit tests; streamlined `benches/support/harness.rs` and repository configuration files (`Cargo.toml`, `clippy.toml`, `deny.toml`, `rustfmt.toml`, `book.toml`).
+
 ### Fixed
 
 - **`serde` Feature `no_std` Compatibility**: Configured `serde` with `default-features = false` and `features = ["alloc", "derive"]`, and removed unused `serde/rc`, so `--no-default-features --features serde` compiles in `#![no_std]` environments.

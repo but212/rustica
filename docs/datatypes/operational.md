@@ -8,10 +8,9 @@ Operational monads ([`Program`] and [`TryProgram`]) where each [`Command`] stati
 - **Trampoline evaluation**: Stack-safe execution uses intermediate type erasure via [`Box<dyn Any>`]. Internal `.downcast::<T>().expect(...)` relies on public API type invariance.
 - **Handler coupling**: `Program<H, A>` statically fixes handler `H` at construction; `H` must implement `Handler<C>` for every command in the sequence.
 
-## Architectural Role: `Program` vs `Free`
+## Architectural Role
 
-- **[`Program`] / [`TryProgram`]**: Ownership-driven ([`Box`]), single-threaded execution pipelines. Supports thread-local state ([`Rc`](alloc::rc::Rc), [`RefCell`](core::cell::RefCell)) without `Send + Sync` bounds, checking command outputs at compile time.
-- **[`Free`](crate::datatypes::free::Free)**: Inspectable, cloneable DSL AST backed by [`Arc`](alloc::sync::Arc) for concurrent or multi-pass architectures.
+- **[`Program`] / [`TryProgram`]**: Ownership-driven ([`Box`]), single-threaded execution pipelines. Supports thread-local state ([`Rc`](alloc::rc::Rc), [`RefCell`](core::cell::RefCell)) without `Send + Sync` bounds, checking command outputs at compile time. (For `Arc`-backed multi-pass DSL ASTs, see [`Free`](crate::datatypes::free::Free).)
 
 ## Example
 

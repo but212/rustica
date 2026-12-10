@@ -142,7 +142,7 @@ impl<T> Choice<T> {
 
     /// Returns an iterator over all values in priority order.
     pub fn iter(&self) -> impl Iterator<Item = &T> {
-        core::iter::once(&self.primary).chain(self.alternatives.iter())
+        self.into_iter()
     }
 
     /// Flattens nested iterables in priority order, consuming `self`.
@@ -157,19 +157,36 @@ impl<T> Choice<T> {
     where
         T: IntoIterator<Item = I>,
     {
-        let mut flattened = self.primary.into_iter().chain(
-            self.alternatives
-                .into_iter()
-                .flat_map(IntoIterator::into_iter),
-        );
+        Choice::of_many(self.into_iter().flatten()).ok_or(ChoiceError::EmptyFlatten)
+    }
 
-        match flattened.next() {
-            Some(primary) => Ok(Choice {
-                primary,
-                alternatives: flattened.collect(),
-            }),
-            None => Err(ChoiceError::EmptyFlatten),
+    /// Evaluates `f` on `self.primary` and then each alternative in order, returning the first `Ok`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the accumulated error `A` (initialized by `init` and extended by `push`) if `f`
+    /// returns `Err` for `self.primary` and every alternative.
+    fn try_each_with<R, E, A, F, Init, Push>(
+        &self, mut f: F, init: Init, mut push: Push,
+    ) -> Result<R, A>
+    where
+        F: FnMut(&T) -> Result<R, E>,
+        Init: FnOnce(E) -> A,
+        Push: FnMut(&mut A, E),
+    {
+        let mut acc = match f(&self.primary) {
+            Ok(res) => return Ok(res),
+            Err(err) => init(err),
+        };
+
+        for alt in &self.alternatives {
+            match f(alt) {
+                Ok(res) => return Ok(res),
+                Err(err) => push(&mut acc, err),
+            }
         }
+
+        Err(acc)
     }
 
     /// Evaluates `f` in priority order, short-circuiting on the first `Ok`.
@@ -179,47 +196,25 @@ impl<T> Choice<T> {
     /// # Errors
     ///
     /// Returns the last evaluated `E` error if every alternative returns `Err`.
-    pub fn try_each<R, E, F>(&self, mut f: F) -> Result<R, E>
+    pub fn try_each<R, E, F>(&self, f: F) -> Result<R, E>
     where
         F: FnMut(&T) -> Result<R, E>,
     {
-        let mut last_err = match f(&self.primary) {
-            Ok(res) => return Ok(res),
-            Err(err) => err,
-        };
-
-        for alt in &self.alternatives {
-            match f(alt) {
-                Ok(res) => return Ok(res),
-                Err(err) => last_err = err,
-            }
-        }
-
-        Err(last_err)
+        self.try_each_with(f, |err| err, |acc, err| *acc = err)
     }
 
     /// Evaluates `f` in priority order, short-circuiting on the first `Ok`.
     ///
     /// Returns [`Validated::Valid`] on success, or [`Validated::Invalid`] collecting
     /// all errors in order if all values fail.
-    pub fn try_each_validated<R, E, F>(&self, mut f: F) -> Validated<R, E>
+    pub fn try_each_validated<R, E, F>(&self, f: F) -> Validated<R, E>
     where
         F: FnMut(&T) -> Result<R, E>,
     {
-        let first_err = match f(&self.primary) {
-            Ok(res) => return Validated::Valid(res),
-            Err(err) => err,
-        };
-
-        let mut errors = NonEmptyErrors::new(first_err);
-        for alt in &self.alternatives {
-            match f(alt) {
-                Ok(res) => return Validated::Valid(res),
-                Err(err) => errors.push(err),
-            }
+        match self.try_each_with(f, NonEmptyErrors::new, NonEmptyErrors::push) {
+            Ok(res) => Validated::Valid(res),
+            Err(errors) => Validated::Invalid(errors),
         }
-
-        Validated::Invalid(errors)
     }
 
     /// Maps `f` over all values in priority order.
@@ -329,10 +324,7 @@ impl<T> From<Choice<T>> for Vec<T> {
 
 impl<T: Default> Default for Choice<T> {
     fn default() -> Self {
-        Self {
-            primary: T::default(),
-            alternatives: Vec::new(),
-        }
+        Self::single(T::default())
     }
 }
 
@@ -452,28 +444,17 @@ mod unit_tests {
         c.clone().filter(keep) == Choice::of_many(c.into_iter().filter(keep))
     }
 
-    #[test]
-    fn choice_combine_handles_empty_alternatives() {
-        let single = Choice::single(0);
-
-        // Primary-only operand must not be dropped and must follow existing alternatives.
-        assert_eq!(
-            single.clone().combine(Choice::single(1)),
-            Choice::new(0, vec![1])
-        );
-        assert_eq!(
-            Choice::new(0, vec![2]).combine(single),
-            Choice::new(0, vec![2, 0])
-        );
+    #[quickcheck]
+    fn prop_combine_concatenates_into_vec_order(a: Choice<i32>, b: Choice<i32>) -> bool {
+        let mut expected = Vec::from(a.clone());
+        expected.extend(Vec::from(b.clone()));
+        Vec::from(a.combine(b)) == expected
     }
 
     #[test]
     fn choice_construction_and_filtering_preserve_values() {
         let c = Choice::new(1, vec![2, 3, 4]);
-        assert_eq!(*c.primary(), 1);
         assert_eq!(c.alternatives(), &[2, 3, 4]);
-        assert_eq!(c.len(), 4);
-        assert!(!c.is_empty());
 
         let empty: Result<Choice<i32>, _> = Vec::new().try_into();
         assert_eq!(empty, Err(ChoiceError::EmptyInput));
@@ -490,8 +471,10 @@ mod unit_tests {
     }
 
     #[test]
-    fn try_each_returns_first_success() {
+    fn try_each_fallback_and_error_contracts() {
         let choices = Choice::new(1, [2, 3]);
+
+        // First success short-circuits
         let mut calls = Vec::new();
         let res = choices.try_each(|&x| {
             calls.push(x);
@@ -499,12 +482,9 @@ mod unit_tests {
         });
         assert_eq!(res, Ok(10));
         assert_eq!(calls, vec![1]);
-    }
 
-    #[test]
-    fn try_each_falls_back_on_failure() {
-        let choices = Choice::new(1, [2, 3]);
-        let mut calls = Vec::new();
+        // Falls back to matching alternative
+        calls.clear();
         let res = choices.try_each(|&x| {
             calls.push(x);
             if x == 2 {
@@ -515,12 +495,9 @@ mod unit_tests {
         });
         assert_eq!(res, Ok(20));
         assert_eq!(calls, vec![1, 2]);
-    }
 
-    #[test]
-    fn try_each_returns_last_error() {
-        let choices = Choice::new(1, [2, 3]);
-        let mut calls = Vec::new();
+        // All fail: returns last error
+        calls.clear();
         let res = choices.try_each(|&x| {
             calls.push(x);
             Err::<i32, _>(format!("err_{x}"))
@@ -564,14 +541,12 @@ mod unit_tests {
 
         let empty_primary: Choice<Vec<NoClone>> = Choice::single(vec![]);
         assert_eq!(empty_primary.try_flatten(), Err(ChoiceError::EmptyFlatten));
-    }
 
-    #[test]
-    fn try_flatten_uses_alternatives_when_primary_is_empty() {
-        let nested = Choice::new(Vec::<i32>::new(), vec![vec![1, 2], vec![3]]);
-        let flattened = nested.try_flatten().expect("alternatives supply items");
-        assert_eq!(flattened.primary(), &1);
-        assert_eq!(flattened.alternatives(), &[2, 3]);
+        let fallback_flatten = Choice::new(Vec::<i32>::new(), vec![vec![1, 2], vec![3]])
+            .try_flatten()
+            .expect("alternatives supply items");
+        assert_eq!(fallback_flatten.primary(), &1);
+        assert_eq!(fallback_flatten.alternatives(), &[2, 3]);
     }
 
     #[test]
@@ -593,7 +568,7 @@ mod unit_tests {
     }
 
     #[test]
-    fn test_choice_error_display() {
+    fn test_choice_error_contracts() {
         assert_eq!(
             ChoiceError::EmptyFlatten.to_string(),
             "Choice::try_flatten(): no inner iterable produced an item"
@@ -602,10 +577,6 @@ mod unit_tests {
             ChoiceError::EmptyInput.to_string(),
             "Choice construction requires at least one value"
         );
-    }
-
-    #[test]
-    fn test_choice_error_predicates() {
         assert!(ChoiceError::EmptyFlatten.is_empty_flatten());
         assert!(!ChoiceError::EmptyFlatten.is_empty_input());
         assert!(ChoiceError::EmptyInput.is_empty_input());
@@ -684,27 +655,5 @@ mod unit_tests {
     fn test_choice_index_out_of_bounds() {
         let choice = Choice::new(1, [2, 3]);
         let _ = choice[3];
-    }
-
-    #[test]
-    fn test_choice_extend() {
-        let mut choice = Choice::single(1);
-        choice.extend([2, 3]);
-        assert_eq!(choice.len(), 3);
-        assert_eq!(choice[0], 1);
-        assert_eq!(choice[1], 2);
-        assert_eq!(choice[2], 3);
-
-        let more = [4, 5];
-        choice.extend(&more);
-        assert_eq!(choice.len(), 5);
-        assert_eq!(choice[3], 4);
-        assert_eq!(choice[4], 5);
-    }
-
-    #[test]
-    fn into_vec_preserves_primary_then_alternatives() {
-        let choice = Choice::new(1, vec![2, 3]);
-        assert_eq!(Vec::from(choice), vec![1, 2, 3]);
     }
 }

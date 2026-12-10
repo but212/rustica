@@ -2,15 +2,8 @@ use alloc::vec::Vec;
 
 use super::{AnyBox, Node, TryProgram};
 
-// Iterative destruction.
-fn drop_any_programs<H, E>(programs: impl IntoIterator<Item = TryProgram<H, AnyBox, E>>) {
-    let mut pending = Vec::new();
-    for mut program in programs {
-        if let Some(node) = program.node.take() {
-            pending.push(node);
-        }
-    }
-
+// Iterative destruction reusing a single pending stack across the spine.
+fn drain_pending<H, E>(pending: &mut Vec<Node<H, AnyBox, E>>) {
     while let Some(node) = pending.pop() {
         match node {
             Node::Bind(mut sub, cont) => {
@@ -42,15 +35,24 @@ fn drop_any_programs<H, E>(programs: impl IntoIterator<Item = TryProgram<H, AnyB
 impl<H, A, E> Drop for TryProgram<H, A, E> {
     fn drop(&mut self) {
         let mut cur = self.node.take();
+        let mut pending = Vec::new();
         while let Some(node) = cur {
             match node {
                 Node::Then(subs, next) => {
-                    drop_any_programs(subs);
+                    for mut sub in subs {
+                        if let Some(node) = sub.node.take() {
+                            pending.push(node);
+                        }
+                    }
+                    drain_pending(&mut pending);
                     let mut next = *next;
                     cur = next.node.take();
                 },
-                Node::Bind(sub, cont) => {
-                    drop_any_programs([*sub]);
+                Node::Bind(mut sub, cont) => {
+                    if let Some(node) = sub.node.take() {
+                        pending.push(node);
+                    }
+                    drain_pending(&mut pending);
                     // Stack safety covers the explicit AST spine; captured closures may recurse on drop.
                     drop(cont);
                     return;

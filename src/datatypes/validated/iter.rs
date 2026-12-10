@@ -11,10 +11,7 @@ impl<T, E> IntoIterator for Validated<T, E> {
     type IntoIter = IntoIter<T>;
 
     fn into_iter(self) -> Self::IntoIter {
-        match self {
-            Self::Valid(a) => Some(a).into_iter(),
-            Self::Invalid(_) => None.into_iter(),
-        }
+        self.into_option().into_iter()
     }
 }
 
@@ -62,33 +59,29 @@ where
     fn from_iter<I: IntoIterator<Item = Validated<T, E>>>(iter: I) -> Self {
         let iter = iter.into_iter();
         let iter_hint = iter.size_hint().0;
-        let mut values = Vec::new();
-        let mut errors = Vec::new();
+        let mut acc: Result<Vec<T>, NonEmptyErrors<E>> = Ok(Vec::new());
 
         for item in iter {
-            match item {
-                Validated::Valid(a) => {
-                    if errors.is_empty() {
-                        if values.capacity() == 0 {
-                            values.reserve(iter_hint);
-                        }
-                        values.push(a);
+            match (item, &mut acc) {
+                (Validated::Valid(a), Ok(values)) => {
+                    if values.capacity() == 0 {
+                        values.reserve(iter_hint);
                     }
+                    values.push(a);
                 },
-                Validated::Invalid(es) => {
-                    if errors.is_empty() {
-                        values = Vec::new();
-                        errors = es.into_vec();
-                    } else {
-                        errors.extend(es);
-                    }
+                (Validated::Valid(_), Err(_)) => {},
+                (Validated::Invalid(es), Ok(_)) => {
+                    acc = Err(es);
+                },
+                (Validated::Invalid(es), Err(errors)) => {
+                    errors.extend(es);
                 },
             }
         }
 
-        match NonEmptyErrors::try_from_vec(errors) {
-            Some(errors) => Self::Invalid(errors),
-            None => Self::Valid(C::from_iter(values)),
+        match acc {
+            Ok(values) => Self::Valid(C::from_iter(values)),
+            Err(errors) => Self::Invalid(errors),
         }
     }
 }
@@ -96,10 +89,7 @@ where
 impl<T, E> Validated<T, E> {
     /// Returns an iterator over the valid value.
     pub fn iter(&self) -> Iter<'_, T> {
-        match self {
-            Self::Valid(a) => Some(a).into_iter(),
-            Self::Invalid(_) => None.into_iter(),
-        }
+        self.as_option().into_iter()
     }
 
     /// Returns a mutable iterator over the valid value.
@@ -162,7 +152,7 @@ mod tests {
     #[test]
     fn test_invalid_iterators_and_slices() {
         let valid: Validated<i32, String> = Validated::valid(42);
-        assert!(valid.error_slice().is_empty());
+        assert_eq!(valid.error_slice(), &[] as &[String]);
         assert!(valid.error_payload().is_none());
 
         let mut invalid: Validated<i32, String> =

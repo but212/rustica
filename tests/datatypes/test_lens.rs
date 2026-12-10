@@ -39,40 +39,24 @@ fn test_lens_get_set_law(name: String, age: u32) -> bool {
 
 // Law 2: SetGet Law (*l.view(&l.set(s, v)) == v)
 #[quickcheck]
-fn test_lens_set_get_law(age: u32) -> bool {
+fn test_lens_set_get_law(name: String, init_age: u32, age: u32) -> bool {
     let lens = age_lens();
     let person = TestPerson {
-        name: "Bob".into(),
-        age: 20,
+        name,
+        age: init_age,
     };
     *lens.view(&lens.set(person, age)) == age
 }
 
 // Law 3: SetSet Law (l.set(l.set(s, v1), v2) == l.set(s, v2))
 #[quickcheck]
-fn test_lens_set_set_law(v1: u32, v2: u32) -> bool {
+fn test_lens_set_set_law(name: String, init_age: u32, v1: u32, v2: u32) -> bool {
     let lens = age_lens();
     let person = TestPerson {
-        name: "Charlie".into(),
-        age: 10,
+        name,
+        age: init_age,
     };
     lens.set(lens.set(person.clone(), v1), v2) == lens.set(person, v2)
-}
-
-// Contract C-02: C-CONV accessors view(&S) -> &A and to_value(&S) -> A
-#[test]
-fn test_lens_c_conv_accessors() {
-    let lens = name_lens();
-    let person = TestPerson {
-        name: "Alice".into(),
-        age: 30,
-    };
-
-    // Free borrowed view (0 B)
-    assert_eq!(lens.view(&person), "Alice");
-
-    // Explicit owned extraction
-    assert_eq!(lens.to_value(&person), "Alice");
 }
 
 // Contract C-01: Lens works on non-Clone structs and fields
@@ -83,10 +67,11 @@ fn test_lens_non_clone_struct() {
     }
 
     let id_lens = Lens::new(|p: &NonClonePerson| &p.id, |_p, id| NonClonePerson { id });
+    let cloned_lens = id_lens.clone();
 
     let p = NonClonePerson { id: 42 };
-    assert_eq!(*id_lens.view(&p), 42);
-    assert_eq!(id_lens.to_value(&p), 42);
+    assert_eq!(*cloned_lens.view(&p), 42);
+    assert_eq!(cloned_lens.to_value(&p), 42);
 
     let updated = id_lens.set_always(p, 99);
     assert_eq!(*id_lens.view(&updated), 99);
@@ -128,20 +113,7 @@ fn test_modify_applies_transform_once() {
     assert_eq!(transform_count.get(), 1);
 }
 
-// Slice 2: Contract C-03 & C-04: Zero-alloc set and single-clone modify
-thread_local! {
-    static CLONES: Cell<usize> = const { Cell::new(0) };
-}
-
-#[derive(PartialEq, Debug)]
-struct Tracked(u32);
-
-impl Clone for Tracked {
-    fn clone(&self) -> Self {
-        CLONES.with(|c| c.set(c.get() + 1));
-        Self(self.0)
-    }
-}
+use super::{Tracked, clone_count, reset_clones};
 
 #[derive(Clone, PartialEq, Debug)]
 struct TrackedContainer {
@@ -167,10 +139,10 @@ fn test_lens_set_preserves_sharing() {
 
     // Contract C-03: Zero-clone set on same value
     let c = container.clone();
-    CLONES.with(|cnt| cnt.set(0));
+    reset_clones();
     let same = lens.set(c, Tracked(42));
     assert_eq!(
-        CLONES.with(Cell::get),
+        clone_count(),
         0,
         "set on unchanged value must perform 0 clones"
     );
@@ -178,10 +150,10 @@ fn test_lens_set_preserves_sharing() {
 
     // Contract C-04: Exactly 1 clone on modify identity (0 for comparison)
     let c2 = container.clone();
-    CLONES.with(|cnt| cnt.set(0));
+    reset_clones();
     let same_mod = lens.modify(c2, Clone::clone);
     assert_eq!(
-        CLONES.with(Cell::get),
+        clone_count(),
         1,
         "modify on unchanged value must perform exactly 1 clone for f(current)"
     );
@@ -197,6 +169,9 @@ fn test_lens_set_preserves_sharing() {
     };
     let same_rc = rc_lens.set(rc_c.clone(), Rc::clone(&rc_c.payload));
     assert!(Rc::ptr_eq(&rc_c.payload, &same_rc.payload));
+
+    let force_new_rc = rc_lens.set_always(rc_c.clone(), Rc::new((*rc_c.payload).clone()));
+    assert!(!Rc::ptr_eq(&rc_c.payload, &force_new_rc.payload));
 
     let same_rc_mod = rc_lens.modify(rc_c.clone(), Rc::clone);
     assert!(Rc::ptr_eq(&rc_c.payload, &same_rc_mod.payload));
@@ -257,10 +232,10 @@ fn test_lens_composed_view() {
 
     // 3-level set same value performs 0 clones
     let c = company;
-    CLONES.with(|cnt| cnt.set(0));
+    reset_clones();
     let same = company_code_lens.set(c, Tracked(10001));
     assert_eq!(
-        CLONES.with(Cell::get),
+        clone_count(),
         0,
         "3-level set on unchanged value must perform 0 clones"
     );
@@ -276,23 +251,15 @@ fn test_lens_float_equality_semantics() {
     }
     let lens = Lens::new(|p: &Point| &p.x, |p, x| Point { x, ..p });
 
-    // -0.0 == 0.0 under PartialEq, so set() short-circuits and preserves original -0.0
     let s = Point { x: -0.0, y: 1.0 };
-    let short_circuited = lens.set(s.clone(), 0.0);
-    assert_eq!(short_circuited.x.to_bits(), (-0.0f64).to_bits());
-    assert_eq!(short_circuited.y, 1.0);
-
-    // set_always() bypasses PartialEq and assigns bit-exact 0.0
-    let bit_exact = lens.set_always(s.clone(), 0.0);
-    assert_eq!(bit_exact.x.to_bits(), (0.0f64).to_bits());
-    assert_eq!(bit_exact.y, 1.0);
-
-    // modify() on float behaves symmetrically
-    let mod_short = lens.modify(s.clone(), |_| 0.0);
-    assert_eq!(mod_short.x.to_bits(), (-0.0f64).to_bits());
-    assert_eq!(mod_short.y, 1.0);
-
-    let mod_always = lens.modify_always(s, |_| 0.0);
-    assert_eq!(mod_always.x.to_bits(), (0.0f64).to_bits());
-    assert_eq!(mod_always.y, 1.0);
+    let cases = [
+        (lens.set(s.clone(), 0.0), (-0.0f64).to_bits()),
+        (lens.set_always(s.clone(), 0.0), (0.0f64).to_bits()),
+        (lens.modify(s.clone(), |_| 0.0), (-0.0f64).to_bits()),
+        (lens.modify_always(s, |_| 0.0), (0.0f64).to_bits()),
+    ];
+    for (result, expected_bits) in cases {
+        assert_eq!(result.x.to_bits(), expected_bits);
+        assert_eq!(result.y, 1.0);
+    }
 }

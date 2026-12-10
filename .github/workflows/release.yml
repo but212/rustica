@@ -32,10 +32,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install stable toolchain
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
-        with:
-          toolchain: stable
+      - uses: ./.github/actions/rust-setup
 
       - name: Read package metadata and CHANGELOG
         id: package
@@ -49,7 +46,24 @@ jobs:
             exit 1
           fi
           RELEASE_NOTES="$RUNNER_TEMP/release-notes.md"
-          python3 .github/scripts/release_metadata.py "$CARGO_VERSION" > "$RELEASE_NOTES"
+          awk -v ver="$CARGO_VERSION" '
+            /^## / {
+              if (found) exit
+              prefix = "## [" ver "]"
+              if (index($0, prefix) == 1) {
+                rest = substr($0, length(prefix) + 1)
+                if (rest ~ /^[[:space:]]*$/ || rest ~ /^[[:space:]]+-[[:space:]]+[0-9]{4}-[0-9]{2}-[0-9]{2}[[:space:]]*$/) {
+                  found=1
+                  next
+                }
+              }
+            }
+            found { print }
+          ' CHANGELOG.md | sed -e '/./,$!d' > "$RELEASE_NOTES"
+          if [ ! -s "$RELEASE_NOTES" ]; then
+            echo "::error::No non-empty CHANGELOG.md entry found for $CARGO_VERSION"
+            exit 1
+          fi
           echo "version=$CARGO_VERSION" >> "$GITHUB_OUTPUT"
           {
             echo "body<<CHANGELOG_BODY"
@@ -68,6 +82,14 @@ jobs:
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.crates-io-auth.outputs.token }}
         run: cargo publish --locked --all-features
+
+      - name: Upload .crate artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: crate-package
+          path: target/package/*.crate
+          if-no-files-found: error
+          retention-days: 1
 
   release:
     name: Create GitHub Release
@@ -92,12 +114,33 @@ jobs:
             --notes-file release-notes.md
 
   attestation:
-    name: Artifact Attestation
+    name: Generate and verify artifact attestations
     needs: [release]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
-      id-token: write # required to sign the attestation
+      id-token: write # required for Sigstore keyless signing
       attestations: write # required to create GitHub artifact attestations
+      actions: read # required to download crate-package artifact
       contents: read
-    uses: ./.github/workflows/artifact-attestations.yml
-    with:
-      tag_name: ${{ github.ref_name }}
+    steps:
+      - name: Download .crate artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" -n crate-package -D release-artifacts
+
+      - name: Attest crate artifact
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: "release-artifacts/*.crate"
+
+      - name: Verify attestation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for artifact in release-artifacts/*.crate; do
+            gh attestation verify "$artifact" --owner "$GITHUB_REPOSITORY_OWNER"
+          done

@@ -9,10 +9,9 @@ definition from execution.
 - **Error handling**: [`try_run`](Free::try_run) returns [`FreeError`] on interpreter errors or downcast mismatches without panicking.
 - **Drop and Debug**: Drop traverses `Bind`, `Then`, and `Zip` spines iteratively to prevent stack overflow on deep ASTs. Debug renders at most 8 nesting levels and iteratively summarizes `Bind` and `Then` spines longer than 10 as `depth: N`, whereas `Zip` nodes truncate at 8 nesting levels as `Zip(..)`. `Free` values captured inside a user `and_then` continuation are not visible to this traversal and drop recursively, so deep ASTs captured this way can still overflow the stack.
 
-## Architectural Role: `Free` vs `Program`
+## Architectural Role
 
-- **`Free<F, A>` (DSL AST Engine)**: Cloneable, `Arc`-backed computation trees for multi-pass interpretation and repeated execution. Inspect structure via [`is_pure`](Free::is_pure), [`is_suspend`](Free::is_suspend), [`is_bind`](Free::is_bind), [`is_then`](Free::is_then); inspect payloads via [`as_pure`](Free::as_pure), [`as_suspend`](Free::as_suspend), [`as_then`](Free::as_then). Continuations in `Bind` remain opaque. Stack safety applies to `Bind`, `Then`, and `Zip` spines. `is_bind` also returns `true` for `Zip` nodes produced by `zip_with` and `apply` on non-pure operands.
-- **[`Program<H, A>`](crate::datatypes::operational::Program) (Operational Pipeline)**: Statically couples commands to handler `H`, enforcing command output types at compile time so trampoline downcasts cannot fail.
+- **`Free<F, A>` (DSL AST Engine)**: Cloneable, `Arc`-backed computation trees for multi-pass interpretation and repeated execution. Inspect structure via [`is_pure`](Free::is_pure), [`is_suspend`](Free::is_suspend), [`is_bind`](Free::is_bind), [`is_then`](Free::is_then); inspect payloads via [`as_pure`](Free::as_pure), [`as_suspend`](Free::as_suspend), [`as_then`](Free::as_then). Continuations in `Bind` remain opaque. Stack safety applies to `Bind`, `Then`, and `Zip` spines. `is_bind` also returns `true` for `Zip` nodes produced by `zip_with` and `apply` on non-pure operands. (For static single-threaded handler pipelines, see [`Program`](crate::datatypes::operational::Program).)
 
 ## Example
 
