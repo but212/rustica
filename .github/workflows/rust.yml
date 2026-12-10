@@ -31,6 +31,10 @@ jobs:
     permissions:
       contents: read
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - uses: ./.github/actions/rust-setup
         with:
           components: rustfmt, clippy
@@ -74,6 +78,10 @@ jobs:
           - os: ubuntu-latest
             features: "--all-features"
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - uses: ./.github/actions/rust-setup
 
       - name: Run tests
@@ -116,7 +124,6 @@ jobs:
 
       - uses: ./.github/actions/rust-setup
         with:
-          checkout: "false"
           toolchain: ${{ steps.msrv.outputs.version }}
 
       - name: Check all features on MSRV
@@ -133,6 +140,10 @@ jobs:
     env:
       RUSTFLAGS: "-D warnings"
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - uses: ./.github/actions/rust-setup
         with:
           toolchain: ${{ env.NIGHTLY_TOOLCHAIN }}
@@ -156,6 +167,10 @@ jobs:
     env:
       RUSTFLAGS: "-D warnings"
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - uses: ./.github/actions/rust-setup
         with:
           toolchain: ${{ env.NIGHTLY_TOOLCHAIN }}
@@ -180,6 +195,10 @@ jobs:
     env:
       RUSTFLAGS: "-D warnings"
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - uses: ./.github/actions/rust-setup
 
       - name: Install cargo-mutants
