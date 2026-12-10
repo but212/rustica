@@ -132,14 +132,13 @@ jobs:
     continue-on-error: true
     env:
       RUSTFLAGS: "-D warnings"
-      TOOLCHAIN: ${{ env.NIGHTLY_TOOLCHAIN }}
     steps:
       - uses: ./.github/actions/rust-setup
         with:
           toolchain: ${{ env.NIGHTLY_TOOLCHAIN }}
 
       - name: Run nightly tests
-        run: cargo "+$TOOLCHAIN" test --all-features --locked --verbose
+        run: cargo "+$NIGHTLY_TOOLCHAIN" test --all-features --locked --verbose
 
       - name: Install cargo-udeps
         uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
@@ -147,7 +146,7 @@ jobs:
           tool: cargo-udeps
 
       - name: Run cargo-udeps
-        run: cargo "+$TOOLCHAIN" udeps --all-targets --all-features --locked
+        run: cargo "+$NIGHTLY_TOOLCHAIN" udeps --all-targets --all-features --locked
 
   miri:
     name: Miri ownership
