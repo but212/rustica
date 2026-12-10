@@ -451,10 +451,12 @@ mod tests {
     #[test]
     fn test_value_and_error_extraction() {
         let valid: Validated<i32, &str> = Validated::valid(42);
+        assert!(!valid.is_invalid());
         assert_eq!(valid.clone().into_value(), Ok(42));
         assert_eq!(valid.into_error_payload(), Err(42));
 
         let invalid: Validated<i32, &str> = Validated::invalid("err");
+        assert!(invalid.is_invalid());
         assert_eq!(
             invalid.clone().into_value(),
             Err(NonEmptyErrors::new("err"))
@@ -468,11 +470,19 @@ mod tests {
         let vec_out: Vec<String> = errors.clone().into_vec();
         assert_eq!(vec_out, vec!["first".to_string()]);
 
-        // PartialEq contracts
-        assert_eq!(errors, vec!["first".to_string()]);
-        assert_eq!(errors, ["first".to_string()][..]);
-        assert_eq!(errors, &["first".to_string()][..]);
-        assert_eq!(errors, ["first".to_string()]);
+        // PartialEq contracts (equality and inequality across slice/vec/array)
+        let num_errors = NonEmptyErrors::try_from_iter([1, 2]).expect("non-empty");
+        let other = [1, 3];
+        let other_ref: &[i32] = &other;
+        let same_ref: &[i32] = &[1, 2];
+        assert_ne!(num_errors, other[..]);
+        assert_ne!(num_errors, other_ref);
+        assert_ne!(num_errors, other.to_vec());
+        assert_ne!(num_errors, other);
+        assert_eq!(num_errors, [1, 2][..]);
+        assert_eq!(num_errors, same_ref);
+        assert_eq!(num_errors, alloc::vec![1, 2]);
+        assert_eq!(num_errors, [1, 2]);
 
         // Semigroup contract
         let other = NonEmptyErrors::new("second".to_string());
@@ -565,30 +575,6 @@ mod tests {
         assert_eq!(alloc::format!("{err_col}"), "inner root");
         // Validation errors are peers rather than a causal chain, so source is None.
         assert!(as_error.source().is_none());
-    }
-
-    #[test]
-    fn non_empty_errors_slice_comparisons_detect_inequality() {
-        let errors = NonEmptyErrors::try_from_iter([1, 2]).expect("non-empty");
-        let other = [1, 3];
-        let other_ref: &[i32] = &other;
-        let same_ref: &[i32] = &[1, 2];
-
-        assert_ne!(errors, other[..]);
-        assert_ne!(errors, other_ref);
-        assert_ne!(errors, other.to_vec());
-        assert_ne!(errors, other);
-
-        assert_eq!(errors, [1, 2][..]);
-        assert_eq!(errors, same_ref);
-        assert_eq!(errors, alloc::vec![1, 2]);
-        assert_eq!(errors, [1, 2]);
-    }
-
-    #[test]
-    fn validated_is_invalid_false_for_valid() {
-        assert!(!Validated::<i32, &str>::valid(1).is_invalid());
-        assert!(Validated::<i32, &str>::invalid("e").is_invalid());
     }
 
     #[test]

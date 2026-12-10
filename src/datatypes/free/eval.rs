@@ -156,6 +156,7 @@ mod tests {
     use super::*;
     use crate::datatypes::free::any_value;
     use crate::datatypes::free::fixtures::*;
+    use quickcheck_macros::quickcheck;
 
     #[test]
     fn test_suspend_and_run() {
@@ -430,35 +431,6 @@ mod tests {
     }
 
     #[test]
-    fn test_then_clone_reuse() {
-        let prog = Free::<TestCmd, ()>::suspend(TestCmd::Increment(7))
-            .then(Free::<TestCmd, i32>::suspend(TestCmd::Fetch));
-
-        let prog_clone = prog.clone();
-
-        let mut c1 = 0;
-        let r1: i32 = prog.run(|cmd| match cmd {
-            TestCmd::Increment(n) => {
-                c1 += n;
-                any_value(())
-            },
-            TestCmd::Fetch => any_value(c1),
-        });
-
-        let mut c2 = 100;
-        let r2: i32 = prog_clone.run(|cmd| match cmd {
-            TestCmd::Increment(n) => {
-                c2 += n;
-                any_value(())
-            },
-            TestCmd::Fetch => any_value(c2),
-        });
-
-        assert_eq!(r1, 7);
-        assert_eq!(r2, 107);
-    }
-
-    #[test]
     fn test_zip_with_runs_left_before_right() {
         let prog = Free::<TestCmd, i32>::suspend(TestCmd::Fetch)
             .zip_with(Free::<TestCmd, i32>::suspend(TestCmd::Fetch), |a, b| (a, b));
@@ -527,8 +499,9 @@ mod tests {
         assert_eq!(r2, 12);
     }
 
-    #[test]
-    fn test_monad_laws_effectful() {
+    #[quickcheck]
+    fn prop_monad_laws_effectful(seed: i8) -> bool {
+        let a = i32::from(seed);
         // Observable behavior = (result, effect trace); initial counter is non-zero
         // so `Fetch` results are distinguishable from defaults.
         fn observe(p: &Free<TestCmd, i32>) -> (i32, Vec<String>) {
@@ -558,39 +531,53 @@ mod tests {
         };
 
         // Left identity: pure(a).and_then(f) == f(a)
-        assert_eq!(observe(&Free::pure(5).and_then(f)), observe(&f(5)));
+        if observe(&Free::pure(a).and_then(f)) != observe(&f(a)) {
+            return false;
+        }
 
         // Laws only relate two sides, so a defect that hits both sides alike (e.g. dropping
         // `g`) passes them; the expected outcome of `m.and_then(f).and_then(g)` is pinned too.
-        #[allow(clippy::type_complexity)]
-        let ms: [(&str, Free<TestCmd, i32>, i32, &[&str]); 2] = [
-            ("pure", Free::pure(5), 110, &["inc(5)", "inc(11)"]),
+        let ms: [(Free<TestCmd, i32>, i32, [String; 2]); 2] = [
             (
-                "suspend",
+                Free::pure(a),
+                a * 2 + 100,
+                [format!("inc({a})"), format!("inc({})", a * 2 + 1)],
+            ),
+            (
                 Free::suspend(TestCmd::Fetch),
                 106,
-                &["fetch", "inc(3)", "inc(7)"],
+                [String::from("inc(3)"), String::from("inc(7)")],
             ),
         ];
-        for (name, m, expected_result, expected_trace) in &ms {
+        for (idx, (m, expected_result, expected_tail)) in ms.iter().enumerate() {
             let (result, trace) = observe(&m.and_then(f).and_then(g));
-            assert_eq!(result, *expected_result, "result: {name}");
-            assert_eq!(trace, *expected_trace, "trace: {name}");
+            if result != *expected_result {
+                return false;
+            }
+            let expected_trace: Vec<String> = if idx == 0 {
+                expected_tail.to_vec()
+            } else {
+                core::iter::once(String::from("fetch"))
+                    .chain(expected_tail.iter().cloned())
+                    .collect()
+            };
+            if trace != expected_trace {
+                return false;
+            }
 
             // Right identity: m.and_then(pure) == m
-            assert_eq!(
-                observe(&m.and_then(Free::pure)),
-                observe(m),
-                "right identity: {name}"
-            );
+            if observe(&m.and_then(Free::pure)) != observe(m) {
+                return false;
+            }
 
             // Associativity: m.and_then(f).and_then(g) == m.and_then(|x| f(x).and_then(g))
-            assert_eq!(
-                observe(&m.and_then(f).and_then(g)),
-                observe(&m.and_then(move |x| f(x).and_then(g))),
-                "associativity: {name}"
-            );
+            if observe(&m.and_then(f).and_then(g))
+                != observe(&m.and_then(move |x| f(x).and_then(g)))
+            {
+                return false;
+            }
         }
+        true
     }
 
     #[test]

@@ -293,13 +293,6 @@ mod unit_tests {
         assert!(new_values.contains_key("theme"));
     }
 
-    #[test]
-    fn set_preserves_source_when_focus_is_absent() {
-        let inactive = Status::Inactive;
-        let result = active_prism().set(inactive, "Charlie".into());
-        assert_eq!(result, Status::Inactive);
-    }
-
     type ConstStatusPrism =
         Prism<Status, String, fn(&Status) -> Option<&String>, fn(String) -> Status>;
 

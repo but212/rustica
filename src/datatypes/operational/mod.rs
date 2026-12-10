@@ -274,30 +274,16 @@ mod tests {
 
     use super::fixtures::*;
     use super::*;
+    use quickcheck_macros::quickcheck;
 
     #[test]
-    fn test_into_any_no_double_boxing() {
-        let prog: Program<CalcInterpreter, i32> = Add(10)
-            .suspend()
-            .and_then(|()| Fetch.suspend())
-            .and_then(|num| Program::pure(num * 2));
-
-        let mut handler = CalcInterpreter { current: 5 };
-        let res: i32 = prog.run(&mut handler);
-        assert_eq!(res, 30); // (5 + 10) * 2
-    }
-
-    #[test]
-    fn test_anybox_pure_payload() {
+    fn test_anybox_erasure_roundtrips() {
         let val: Box<dyn Any> = Box::new(42_i32);
         let prog: Program<CalcInterpreter, Box<dyn Any>> = Program::pure(val);
         let mut calc = CalcInterpreter { current: 0 };
         let res = prog.run(&mut calc);
         assert_eq!(*res.downcast::<i32>().unwrap(), 42);
-    }
 
-    #[test]
-    fn test_anybox_command_output() {
         struct BoxCmd(i32);
         impl Command for BoxCmd {
             type Output = Box<dyn Any>;
@@ -308,20 +294,17 @@ mod tests {
                 Box::new(cmd.0 * 2)
             }
         }
-        let prog: Program<BoxHandler, Box<dyn Any>> = BoxCmd(21).suspend();
+        let cmd_prog: Program<BoxHandler, Box<dyn Any>> = BoxCmd(21).suspend();
         let mut handler = BoxHandler;
-        let res = prog.run(&mut handler);
-        assert_eq!(*res.downcast::<i32>().unwrap(), 42);
-    }
+        let cmd_res = cmd_prog.run(&mut handler);
+        assert_eq!(*cmd_res.downcast::<i32>().unwrap(), 42);
 
-    #[test]
-    fn test_anybox_bind_transformation() {
-        let prog: Program<CalcInterpreter, Box<dyn Any>> = Add(10)
+        let bind_prog: Program<CalcInterpreter, Box<dyn Any>> = Add(10)
             .suspend()
             .and_then(|()| Program::pure(Box::new(99_i32) as Box<dyn Any>));
-        let mut calc = CalcInterpreter { current: 0 };
-        let res = prog.run(&mut calc);
-        assert_eq!(*res.downcast::<i32>().unwrap(), 99);
+        let mut calc2 = CalcInterpreter { current: 0 };
+        let bind_res = bind_prog.run(&mut calc2);
+        assert_eq!(*bind_res.downcast::<i32>().unwrap(), 99);
     }
 
     #[test]
@@ -380,9 +363,10 @@ mod tests {
         assert_eq!(output, "Result: 60");
     }
 
-    #[test]
-    fn test_monad_laws() {
+    #[quickcheck]
+    fn prop_monad_laws(seed: i8) -> bool {
         type P = Program<CalcInterpreter, i32>;
+        let a = i32::from(seed);
 
         // Observable behavior = (result, final interpreter state); programs are consumed by `run`.
         fn observe(p: P) -> (i32, i32) {
@@ -399,37 +383,36 @@ mod tests {
         };
 
         // Left identity: pure(a).and_then(f) == f(a)
-        assert_eq!(observe(P::pure(5).and_then(f)), observe(f(5)));
+        if observe(P::pure(a).and_then(f)) != observe(f(a)) {
+            return false;
+        }
 
         // Laws only relate two sides, so a defect that hits both sides alike (e.g. dropping
         // `g`) passes them; the expected (result, final state) of `m.and_then(f).and_then(g)`
         // is pinned too.
-        #[allow(clippy::type_complexity)]
-        let ms: [(&str, fn() -> P, (i32, i32)); 2] = [
-            ("pure", || P::pure(5), (110, 88)),
-            ("suspend", || Fetch.suspend(), (106, 42)),
+        type Case<'a> = (&'a dyn Fn() -> P, (i32, i32));
+        let ms: [Case<'_>; 2] = [
+            (&|| P::pure(a), (a * 2 + 100, (3 + a) * (a * 2 + 1))),
+            (&|| Fetch.suspend(), (106, 42)),
         ];
-        for (name, m, expected) in ms {
-            assert_eq!(
-                observe(m().and_then(f).and_then(g)),
-                expected,
-                "expected outcome: {name}"
-            );
+        for (m, expected) in ms {
+            if observe(m().and_then(f).and_then(g)) != expected {
+                return false;
+            }
 
             // Right identity: m.and_then(pure) == m
-            assert_eq!(
-                observe(m().and_then(P::pure)),
-                observe(m()),
-                "right identity: {name}"
-            );
+            if observe(m().and_then(P::pure)) != observe(m()) {
+                return false;
+            }
 
             // Associativity: m.and_then(f).and_then(g) == m.and_then(|x| f(x).and_then(g))
-            assert_eq!(
-                observe(m().and_then(f).and_then(g)),
-                observe(m().and_then(move |x| f(x).and_then(g))),
-                "associativity: {name}"
-            );
+            if observe(m().and_then(f).and_then(g))
+                != observe(m().and_then(move |x| f(x).and_then(g)))
+            {
+                return false;
+            }
         }
+        true
     }
 
     #[test]

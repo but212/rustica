@@ -67,10 +67,11 @@ fn test_lens_non_clone_struct() {
     }
 
     let id_lens = Lens::new(|p: &NonClonePerson| &p.id, |_p, id| NonClonePerson { id });
+    let cloned_lens = id_lens.clone();
 
     let p = NonClonePerson { id: 42 };
-    assert_eq!(*id_lens.view(&p), 42);
-    assert_eq!(id_lens.to_value(&p), 42);
+    assert_eq!(*cloned_lens.view(&p), 42);
+    assert_eq!(cloned_lens.to_value(&p), 42);
 
     let updated = id_lens.set_always(p, 99);
     assert_eq!(*id_lens.view(&updated), 99);
@@ -168,6 +169,9 @@ fn test_lens_set_preserves_sharing() {
     };
     let same_rc = rc_lens.set(rc_c.clone(), Rc::clone(&rc_c.payload));
     assert!(Rc::ptr_eq(&rc_c.payload, &same_rc.payload));
+
+    let force_new_rc = rc_lens.set_always(rc_c.clone(), Rc::new((*rc_c.payload).clone()));
+    assert!(!Rc::ptr_eq(&rc_c.payload, &force_new_rc.payload));
 
     let same_rc_mod = rc_lens.modify(rc_c.clone(), Rc::clone);
     assert!(Rc::ptr_eq(&rc_c.payload, &same_rc_mod.payload));

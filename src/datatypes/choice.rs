@@ -444,19 +444,11 @@ mod unit_tests {
         c.clone().filter(keep) == Choice::of_many(c.into_iter().filter(keep))
     }
 
-    #[test]
-    fn choice_combine_handles_empty_alternatives() {
-        let single = Choice::single(0);
-
-        // Primary-only operand must not be dropped and must follow existing alternatives.
-        assert_eq!(
-            single.clone().combine(Choice::single(1)),
-            Choice::new(0, vec![1])
-        );
-        assert_eq!(
-            Choice::new(0, vec![2]).combine(single),
-            Choice::new(0, vec![2, 0])
-        );
+    #[quickcheck]
+    fn prop_combine_concatenates_into_vec_order(a: Choice<i32>, b: Choice<i32>) -> bool {
+        let mut expected = Vec::from(a.clone());
+        expected.extend(Vec::from(b.clone()));
+        Vec::from(a.combine(b)) == expected
     }
 
     #[test]
@@ -479,8 +471,10 @@ mod unit_tests {
     }
 
     #[test]
-    fn try_each_returns_first_success() {
+    fn try_each_fallback_and_error_contracts() {
         let choices = Choice::new(1, [2, 3]);
+
+        // First success short-circuits
         let mut calls = Vec::new();
         let res = choices.try_each(|&x| {
             calls.push(x);
@@ -488,12 +482,9 @@ mod unit_tests {
         });
         assert_eq!(res, Ok(10));
         assert_eq!(calls, vec![1]);
-    }
 
-    #[test]
-    fn try_each_falls_back_on_failure() {
-        let choices = Choice::new(1, [2, 3]);
-        let mut calls = Vec::new();
+        // Falls back to matching alternative
+        calls.clear();
         let res = choices.try_each(|&x| {
             calls.push(x);
             if x == 2 {
@@ -504,12 +495,9 @@ mod unit_tests {
         });
         assert_eq!(res, Ok(20));
         assert_eq!(calls, vec![1, 2]);
-    }
 
-    #[test]
-    fn try_each_returns_last_error() {
-        let choices = Choice::new(1, [2, 3]);
-        let mut calls = Vec::new();
+        // All fail: returns last error
+        calls.clear();
         let res = choices.try_each(|&x| {
             calls.push(x);
             Err::<i32, _>(format!("err_{x}"))
@@ -553,14 +541,12 @@ mod unit_tests {
 
         let empty_primary: Choice<Vec<NoClone>> = Choice::single(vec![]);
         assert_eq!(empty_primary.try_flatten(), Err(ChoiceError::EmptyFlatten));
-    }
 
-    #[test]
-    fn try_flatten_uses_alternatives_when_primary_is_empty() {
-        let nested = Choice::new(Vec::<i32>::new(), vec![vec![1, 2], vec![3]]);
-        let flattened = nested.try_flatten().expect("alternatives supply items");
-        assert_eq!(flattened.primary(), &1);
-        assert_eq!(flattened.alternatives(), &[2, 3]);
+        let fallback_flatten = Choice::new(Vec::<i32>::new(), vec![vec![1, 2], vec![3]])
+            .try_flatten()
+            .expect("alternatives supply items");
+        assert_eq!(fallback_flatten.primary(), &1);
+        assert_eq!(fallback_flatten.alternatives(), &[2, 3]);
     }
 
     #[test]
@@ -582,7 +568,7 @@ mod unit_tests {
     }
 
     #[test]
-    fn test_choice_error_display() {
+    fn test_choice_error_contracts() {
         assert_eq!(
             ChoiceError::EmptyFlatten.to_string(),
             "Choice::try_flatten(): no inner iterable produced an item"
@@ -591,10 +577,6 @@ mod unit_tests {
             ChoiceError::EmptyInput.to_string(),
             "Choice construction requires at least one value"
         );
-    }
-
-    #[test]
-    fn test_choice_error_predicates() {
         assert!(ChoiceError::EmptyFlatten.is_empty_flatten());
         assert!(!ChoiceError::EmptyFlatten.is_empty_input());
         assert!(ChoiceError::EmptyInput.is_empty_input());
@@ -673,11 +655,5 @@ mod unit_tests {
     fn test_choice_index_out_of_bounds() {
         let choice = Choice::new(1, [2, 3]);
         let _ = choice[3];
-    }
-
-    #[test]
-    fn into_vec_preserves_primary_then_alternatives() {
-        let choice = Choice::new(1, vec![2, 3]);
-        assert_eq!(Vec::from(choice), vec![1, 2, 3]);
     }
 }

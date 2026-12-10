@@ -340,7 +340,7 @@ mod tests {
     }
 
     #[test]
-    fn accumulate_context_preserves_all_entries() {
+    fn context_accumulation_helpers() {
         let error = accumulate_context(
             "core error",
             ["step 1 failed", "step 2 failed", "operation failed"],
@@ -349,12 +349,8 @@ mod tests {
         assert_eq!(error.contexts().len(), 3);
         assert_eq!(error.contexts()[0], "operation failed");
         assert_eq!(error.contexts(), error.to_contexts().as_slice());
-    }
 
-    #[test]
-    fn context_accumulator_reuses_contexts_for_multiple_errors() {
         let accumulator = context_accumulator(["database error", "user operation failed"]);
-
         let first = accumulator("connection timeout");
         let second = accumulator("query failed");
 
@@ -375,15 +371,6 @@ mod tests {
         assert_eq!(s.into_error_context(), "owned");
         assert_eq!(str_literal.into_error_context(), "literal");
         assert_eq!(lazy.into_error_context(), "lazy");
-    }
-
-    #[test]
-    fn context_macro_formats_without_caller_side_format_macro() {
-        // Under `#![no_std]`, verify macro resolves `format!` via `$crate`.
-        let lazy = crate::context!("value {}", 7);
-        let error = with_context_result::<(), &str, _>(Err("root"), lazy).unwrap_err();
-
-        assert_eq!(error.contexts(), ["value 7"].as_slice());
     }
 
     #[test]

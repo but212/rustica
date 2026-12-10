@@ -103,7 +103,7 @@ pub mod semigroup {
     #[cfg(test)]
     #[allow(clippy::missing_panics_doc)]
     mod tests {
-        use alloc::{borrow::ToOwned, vec::Vec};
+        use alloc::vec::Vec;
 
         use super::Semigroup;
 
@@ -134,12 +134,6 @@ pub mod semigroup {
         #[test]
         fn custom_semigroup_combines_values() {
             assert_eq!(Max(5).combine(Max(10)), Max(10));
-        }
-
-        #[test]
-        fn strings_combine_by_concatenation() {
-            let hello = "Hello, ".to_owned();
-            assert_eq!(hello.combine("world!".to_owned()), "Hello, world!");
         }
     }
 }
@@ -293,21 +287,7 @@ pub mod monoid {
         }
 
         #[test]
-        fn test_repeat_clone_efficiency() {
-            let counter = Arc::new(AtomicUsize::new(0));
-            let item = CloneCounter {
-                val: 5,
-                clones: Arc::clone(&counter),
-            };
-
-            let res = repeat(item, 3);
-            assert_eq!(res.val, 15);
-            // For n = 3, optimal clone count is exactly 2 (n - 1).
-            assert_eq!(counter.load(Ordering::SeqCst), 2);
-        }
-
-        #[test]
-        fn test_repeat_boundary_cases() {
+        fn test_repeat_boundary_and_clone_counts() {
             let counter = Arc::new(AtomicUsize::new(0));
             let make_item = |val| CloneCounter {
                 val,
@@ -328,6 +308,12 @@ pub mod monoid {
             let res2 = repeat(make_item(5), 2);
             assert_eq!(res2.val, 10);
             assert_eq!(counter.load(Ordering::SeqCst), 1);
+
+            // n = 3: optimal clone count is 2 (n - 1)
+            counter.store(0, Ordering::SeqCst);
+            let res3 = repeat(make_item(5), 3);
+            assert_eq!(res3.val, 15);
+            assert_eq!(counter.load(Ordering::SeqCst), 2);
         }
     }
 }

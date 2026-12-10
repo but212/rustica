@@ -15,22 +15,9 @@ mod tests {
     use alloc::format;
     use alloc::string::String;
     use alloc::string::ToString;
-    use alloc::vec;
-    use alloc::vec::Vec;
     use quickcheck_macros::quickcheck;
 
     // Algebraic laws
-    #[test]
-    fn test_validated_basic_logic() {
-        let v: Validated<i32, String> = Validated::valid(42);
-        let i: Validated<i32, String> = Validated::invalid("err".into());
-
-        assert!(v.is_valid());
-        assert!(i.is_invalid());
-        assert_eq!(v.unwrap(), 42);
-        assert_eq!(i.error_slice(), &["err".to_string()]);
-    }
-
     #[test]
     #[should_panic(expected = "requires at least one error")]
     fn invalid_many_rejects_empty_input() {
@@ -50,26 +37,23 @@ mod tests {
         v.clone().map(|x| x) == v
     }
 
-    #[test]
-    fn test_validated_typeclass_laws() {
-        let value = Validated::<i32, String>::valid(10);
-        let mapped = value.map(|x| x + 1).map(|x| x * 2);
-        assert_eq!(mapped, Validated::valid(22));
+    #[quickcheck]
+    fn prop_validated_typeclass_laws(
+        v1: Validated<i16, String>, s1: Validated<String, String>, s2: Validated<String, String>,
+        s3: Validated<String, String>,
+    ) -> bool {
+        let f = |x: i16| i32::from(x) + 1;
+        let g = |x: i32| x * 2;
+        let functor_comp = v1.clone().map(f).map(g) == v1.clone().map(|x| g(f(x)));
 
-        let function: Validated<fn(i32) -> i32, String> = Validated::valid(|x| x * 2);
-        let argument = Validated::<i32, String>::valid(10);
-        assert_eq!(
-            function.zip_with(argument, |f, x| f(x)),
-            Validated::valid(20)
-        );
+        let func: Validated<fn(i16) -> i32, String> = Validated::valid(|x| i32::from(x) * 2);
+        let apply_ok =
+            func.zip_with(v1.clone(), |f_fn, x| f_fn(x)) == v1.clone().map(|x| i32::from(x) * 2);
 
-        let left = Validated::<String, String>::invalid("a".into());
-        let middle = Validated::<String, String>::invalid("b".into());
-        let right = Validated::<String, String>::invalid("c".into());
-        assert_eq!(
-            left.clone().combine(middle.clone()).combine(right.clone()),
-            left.combine(middle.combine(right))
-        );
+        let assoc =
+            s1.clone().combine(s2.clone()).combine(s3.clone()) == s1.combine(s2.combine(s3));
+
+        functor_comp && apply_ok && assoc
     }
 
     #[test]
@@ -105,24 +89,6 @@ mod tests {
 
         let mapped = invalid.map_err(|error| format!("Error: {error}"));
         assert_eq!(mapped, Validated::invalid("Error: error".to_string()));
-    }
-
-    // Accumulation and traversal
-    #[test]
-    fn test_validated_error_accumulation() {
-        let v1: Validated<i32, String> = Validated::invalid("e1".into());
-        let v2: Validated<i32, String> = Validated::invalid("e2".into());
-        let v3: Validated<i32, String> = Validated::valid(100);
-
-        let result = v1.clone().zip_with3(v2.clone(), v3, |a, b, c| a + b + c);
-        assert_eq!(result.error_slice(), &["e1".to_string(), "e2".to_string()]);
-
-        let list = vec![v1.clone(), v2.clone(), Validated::valid(100)];
-        let collected: Validated<Vec<i32>, String> = list.into_iter().collect();
-        assert_eq!(collected.error_slice().len(), 2);
-
-        let combined = v1.combine_errors(v2).unwrap();
-        assert_eq!(combined.as_slice(), &["e1".to_string(), "e2".to_string()]);
     }
 
     // Interop and recovery

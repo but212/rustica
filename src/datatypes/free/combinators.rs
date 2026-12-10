@@ -144,12 +144,27 @@ mod tests {
     }
 
     #[test]
-    fn test_zip_with_suspended_left_is_bind_not_then() {
+    fn test_combinator_node_shapes() {
         let zipped: Free<TestCmd, i32> = Free::<TestCmd, i32>::suspend(TestCmd::Fetch)
             .zip_with(Free::<TestCmd, i32>::pure(1), |a, b| a + b);
         assert!(zipped.is_bind());
         assert!(!zipped.is_then());
         assert!(!zipped.is_pure());
+
+        let p1: Free<TestCmd, ()> = Free::suspend(TestCmd::Increment(1));
+        let p2: Free<TestCmd, i32> = Free::suspend(TestCmd::Fetch);
+        let chained = p1.then(p2);
+        assert!(chained.is_then());
+        assert!(!chained.is_bind());
+        assert!(!chained.is_pure());
+        assert!(!chained.is_suspend());
+
+        let p_pure = Free::<TestCmd, ()>::pure(());
+        let p_suspend = Free::<TestCmd, i32>::suspend(TestCmd::Fetch);
+        let short_circuited = p_pure.then(p_suspend);
+        assert!(short_circuited.is_suspend());
+        assert!(!short_circuited.is_then());
+        assert_eq!(short_circuited.as_suspend(), Some(&TestCmd::Fetch));
     }
 
     #[test]
@@ -158,27 +173,6 @@ mod tests {
             .and_then(|()| Free::pure(Arc::new(99_i32) as AnyValue));
         let res = prog.run(|_| Arc::new(()) as AnyValue);
         assert_eq!(*res.downcast_ref::<i32>().unwrap(), 99);
-    }
-
-    #[test]
-    fn test_then_is_then_not_bind() {
-        let p1: Free<TestCmd, ()> = Free::suspend(TestCmd::Increment(1));
-        let p2: Free<TestCmd, i32> = Free::suspend(TestCmd::Fetch);
-        let chained = p1.then(p2);
-        assert!(chained.is_then());
-        assert!(!chained.is_bind());
-        assert!(!chained.is_pure());
-        assert!(!chained.is_suspend());
-    }
-
-    #[test]
-    fn test_then_pure_shortcircuit() {
-        let p_pure = Free::<TestCmd, ()>::pure(());
-        let p_suspend = Free::<TestCmd, i32>::suspend(TestCmd::Fetch);
-        let chained = p_pure.then(p_suspend);
-        assert!(chained.is_suspend());
-        assert!(!chained.is_then());
-        assert_eq!(chained.as_suspend(), Some(&TestCmd::Fetch));
     }
 
     #[test]

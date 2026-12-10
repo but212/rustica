@@ -200,19 +200,6 @@ mod unit_tests {
         assert_eq!(alloc::format!("{:?}", street_lens()), "Lens { .. }");
     }
 
-    #[allow(clippy::type_complexity)]
-    fn address_lens() -> Lens<
-        Person,
-        Rc<Address>,
-        impl Fn(&Person) -> &Rc<Address> + Clone,
-        impl Fn(Person, Rc<Address>) -> Person + Clone,
-    > {
-        Lens::new(
-            |p: &Person| &p.address,
-            |p, address| Person { address, ..p },
-        )
-    }
-
     #[test]
     fn test_modify_move_closure() {
         struct MoveOnly(String);
@@ -289,40 +276,6 @@ mod unit_tests {
             !set_called.get(),
             "setter must short-circuit when unmodified"
         );
-    }
-
-    #[test]
-    fn test_lens_clonable_without_target_clone() {
-        struct NonCloneStruct {
-            val: u32,
-        }
-        let lens = Lens::new(
-            |s: &NonCloneStruct| &s.val,
-            |_s, val| NonCloneStruct { val },
-        );
-        let cloned = lens.clone();
-        let s = NonCloneStruct { val: 42 };
-        assert_eq!(*cloned.view(&s), 42);
-        assert_eq!(cloned.to_value(&s), 42);
-    }
-
-    #[test]
-    fn test_set_always_bypasses_equality_check() {
-        let address = Rc::new(Address {
-            street: "Main St".into(),
-            city: "Metropolis".into(),
-        });
-        let person = Person {
-            name: "Bob".into(),
-            address: Rc::clone(&address),
-        };
-        let lens = address_lens();
-
-        let same = lens.set(person.clone(), Rc::clone(&address));
-        assert!(Rc::ptr_eq(&person.address, &same.address));
-
-        let force_new = lens.set_always(person.clone(), Rc::new((*address).clone()));
-        assert!(!Rc::ptr_eq(&person.address, &force_new.address));
     }
 
     #[test]
