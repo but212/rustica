@@ -110,7 +110,9 @@ pub struct Free<F, A> {
 
 fn downcast_any_value<A: Clone + 'static>(any_val: &AnyValue) -> Option<A> {
     if core::any::TypeId::of::<A>() == core::any::TypeId::of::<AnyValue>() {
-        let any_ref = any_val as &dyn Any;
+        // Intentional: when `A` is `AnyValue`, coerce the `Arc` itself (not its pointee) to `&dyn Any`.
+        #[allow(clippy::coerce_container_to_any)]
+        let any_ref: &dyn Any = any_val;
         return any_ref.downcast_ref::<A>().cloned();
     }
     any_val.downcast_ref::<A>().cloned()

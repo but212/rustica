@@ -148,7 +148,7 @@ fn test_collect_moves_first_error_buffer() {
     let original_ptr = original.as_slice().as_ptr();
     let item: Validated<(), &'static str> = Validated::Invalid(original);
 
-    let res: Validated<Vec<()>, &'static str> = [item].into_iter().collect();
+    let res: Validated<Vec<()>, &'static str> = std::iter::once(item).collect();
     let collected_errs = res.error_payload().expect("must be invalid");
     let collected_ptr = collected_errs.as_slice().as_ptr();
 

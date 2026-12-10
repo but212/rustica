@@ -129,7 +129,7 @@ impl<H, A, E> TryProgram<H, A, E> {
     /// # Panics
     ///
     /// Panics if the internal node has already been consumed.
-    fn take_node(&mut self) -> Node<H, A, E> {
+    const fn take_node(&mut self) -> Node<H, A, E> {
         self.node.take().expect("TryProgram node already consumed")
     }
 }

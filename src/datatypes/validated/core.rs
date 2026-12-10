@@ -365,10 +365,7 @@ impl<T, E> Validated<T, E> {
     where
         F: FnOnce() -> E,
     {
-        match option {
-            Some(value) => Self::Valid(value),
-            None => Self::invalid(error_fn()),
-        }
+        option.map_or_else(|| Self::invalid(error_fn()), |value| Self::Valid(value))
     }
 }
 

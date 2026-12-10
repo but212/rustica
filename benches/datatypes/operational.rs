@@ -1,22 +1,22 @@
 use crate::harness::{BenchGroup, MEMORY_DEPTHS, SCALING_DEPTHS};
 use rustica::datatypes::operational::{Command, Handler, Program};
 
-pub(crate) struct Add(i32);
+pub struct Add(i32);
 impl Command for Add {
     type Output = ();
 }
 
-pub(crate) struct Get;
+pub struct Get;
 impl Command for Get {
     type Output = i32;
 }
 
-pub(crate) struct Calculator {
+pub struct Calculator {
     current: i32,
 }
 
 impl Calculator {
-    pub(crate) const fn new() -> Self {
+    pub const fn new() -> Self {
         Self { current: 0 }
     }
 }
@@ -33,7 +33,7 @@ impl Handler<Get> for Calculator {
     }
 }
 
-pub(crate) fn build_operational_chain(depth: usize) -> Program<Calculator, i32> {
+pub fn build_operational_chain(depth: usize) -> Program<Calculator, i32> {
     let mut program: Program<Calculator, ()> = Add(1).suspend();
     for _ in 1..depth.saturating_sub(1) {
         program = program.then(Add(1).suspend());

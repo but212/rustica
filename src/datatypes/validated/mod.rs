@@ -47,8 +47,7 @@ mod tests {
         let functor_comp = v1.clone().map(f).map(g) == v1.clone().map(|x| g(f(x)));
 
         let func: Validated<fn(i16) -> i32, String> = Validated::valid(|x| i32::from(x) * 2);
-        let apply_ok =
-            func.zip_with(v1.clone(), |f_fn, x| f_fn(x)) == v1.clone().map(|x| i32::from(x) * 2);
+        let apply_ok = func.zip_with(v1.clone(), |f_fn, x| f_fn(x)) == v1.map(|x| i32::from(x) * 2);
 
         let assoc =
             s1.clone().combine(s2.clone()).combine(s3.clone()) == s1.combine(s2.combine(s3));

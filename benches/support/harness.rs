@@ -78,7 +78,7 @@ impl<'a> BenchGroup<'a> {
 
     /// Resets sampling to defaults, reducing it for deep chains (`depth >= 1000`)
     /// whose single iteration already dominates timer overhead.
-    pub fn sample_for_depth(&mut self, depth: usize) -> &mut Self {
+    pub const fn sample_for_depth(&mut self, depth: usize) -> &mut Self {
         if depth >= 1000 {
             self.batch_iters = 1;
             self.measure_iters = 100;

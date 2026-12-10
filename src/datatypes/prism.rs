@@ -137,10 +137,7 @@ where
     where
         F: FnOnce(&A) -> A,
     {
-        match (self.preview)(&source) {
-            Some(cur) => (self.review)(f(cur)),
-            None => source,
-        }
+        (self.preview)(&source).map(f).map_or(source, &self.review)
     }
 }
 

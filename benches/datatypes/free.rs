@@ -4,7 +4,7 @@ use std::hint::black_box;
 use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum CalcOp {
+pub enum CalcOp {
     Add(i32),
     Get,
 }
@@ -19,7 +19,7 @@ impl CalcOp {
     }
 }
 
-pub(crate) fn build_then_chain(depth: usize) -> Free<CalcOp, i32> {
+pub fn build_then_chain(depth: usize) -> Free<CalcOp, i32> {
     let mut program: Free<CalcOp, ()> = CalcOp::add(1);
     for _ in 1..depth.saturating_sub(1) {
         program = program.then(CalcOp::add(1));
@@ -35,7 +35,7 @@ fn build_bind_chain(depth: usize) -> Free<CalcOp, i32> {
     program.and_then(|()| CalcOp::get())
 }
 
-pub(crate) fn run_calc(program: &Free<CalcOp, i32>) -> i32 {
+pub fn run_calc(program: &Free<CalcOp, i32>) -> i32 {
     let mut state = 0;
     program.run(|op| match op {
         CalcOp::Add(n) => {
@@ -46,7 +46,7 @@ pub(crate) fn run_calc(program: &Free<CalcOp, i32>) -> i32 {
     })
 }
 
-fn configure_depth(group: &mut BenchGroup, depth: usize) {
+const fn configure_depth(group: &mut BenchGroup, depth: usize) {
     group.sample_for_depth(depth).throughput(depth as u64);
 }
 

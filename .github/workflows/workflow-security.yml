@@ -2,12 +2,12 @@ name: Workflow Security
 
 on:
   push:
-    branches: [main, develop]
+    branches: [main]
     paths:
       - ".github/workflows/**"
       - ".github/actions/**"
   pull_request:
-    branches: [main, develop]
+    branches: [main]
     paths:
       - ".github/workflows/**"
       - ".github/actions/**"
