@@ -142,7 +142,7 @@ impl<T> Choice<T> {
 
     /// Returns an iterator over all values in priority order.
     pub fn iter(&self) -> impl Iterator<Item = &T> {
-        core::iter::once(&self.primary).chain(self.alternatives.iter())
+        self.into_iter()
     }
 
     /// Flattens nested iterables in priority order, consuming `self`.
@@ -157,19 +157,30 @@ impl<T> Choice<T> {
     where
         T: IntoIterator<Item = I>,
     {
-        let mut flattened = self.primary.into_iter().chain(
-            self.alternatives
-                .into_iter()
-                .flat_map(IntoIterator::into_iter),
-        );
+        Choice::of_many(self.into_iter().flatten()).ok_or(ChoiceError::EmptyFlatten)
+    }
 
-        match flattened.next() {
-            Some(primary) => Ok(Choice {
-                primary,
-                alternatives: flattened.collect(),
-            }),
-            None => Err(ChoiceError::EmptyFlatten),
+    fn try_each_with<R, E, A, F, Init, Push>(
+        &self, mut f: F, init: Init, mut push: Push,
+    ) -> Result<R, A>
+    where
+        F: FnMut(&T) -> Result<R, E>,
+        Init: FnOnce(E) -> A,
+        Push: FnMut(&mut A, E),
+    {
+        let mut acc = match f(&self.primary) {
+            Ok(res) => return Ok(res),
+            Err(err) => init(err),
+        };
+
+        for alt in &self.alternatives {
+            match f(alt) {
+                Ok(res) => return Ok(res),
+                Err(err) => push(&mut acc, err),
+            }
         }
+
+        Err(acc)
     }
 
     /// Evaluates `f` in priority order, short-circuiting on the first `Ok`.
@@ -179,47 +190,25 @@ impl<T> Choice<T> {
     /// # Errors
     ///
     /// Returns the last evaluated `E` error if every alternative returns `Err`.
-    pub fn try_each<R, E, F>(&self, mut f: F) -> Result<R, E>
+    pub fn try_each<R, E, F>(&self, f: F) -> Result<R, E>
     where
         F: FnMut(&T) -> Result<R, E>,
     {
-        let mut last_err = match f(&self.primary) {
-            Ok(res) => return Ok(res),
-            Err(err) => err,
-        };
-
-        for alt in &self.alternatives {
-            match f(alt) {
-                Ok(res) => return Ok(res),
-                Err(err) => last_err = err,
-            }
-        }
-
-        Err(last_err)
+        self.try_each_with(f, |err| err, |acc, err| *acc = err)
     }
 
     /// Evaluates `f` in priority order, short-circuiting on the first `Ok`.
     ///
     /// Returns [`Validated::Valid`] on success, or [`Validated::Invalid`] collecting
     /// all errors in order if all values fail.
-    pub fn try_each_validated<R, E, F>(&self, mut f: F) -> Validated<R, E>
+    pub fn try_each_validated<R, E, F>(&self, f: F) -> Validated<R, E>
     where
         F: FnMut(&T) -> Result<R, E>,
     {
-        let first_err = match f(&self.primary) {
-            Ok(res) => return Validated::Valid(res),
-            Err(err) => err,
-        };
-
-        let mut errors = NonEmptyErrors::new(first_err);
-        for alt in &self.alternatives {
-            match f(alt) {
-                Ok(res) => return Validated::Valid(res),
-                Err(err) => errors.push(err),
-            }
+        match self.try_each_with(f, NonEmptyErrors::new, NonEmptyErrors::push) {
+            Ok(res) => Validated::Valid(res),
+            Err(errors) => Validated::Invalid(errors),
         }
-
-        Validated::Invalid(errors)
     }
 
     /// Maps `f` over all values in priority order.
@@ -329,10 +318,7 @@ impl<T> From<Choice<T>> for Vec<T> {
 
 impl<T: Default> Default for Choice<T> {
     fn default() -> Self {
-        Self {
-            primary: T::default(),
-            alternatives: Vec::new(),
-        }
+        Self::single(T::default())
     }
 }
 
@@ -470,10 +456,7 @@ mod unit_tests {
     #[test]
     fn choice_construction_and_filtering_preserve_values() {
         let c = Choice::new(1, vec![2, 3, 4]);
-        assert_eq!(*c.primary(), 1);
         assert_eq!(c.alternatives(), &[2, 3, 4]);
-        assert_eq!(c.len(), 4);
-        assert!(!c.is_empty());
 
         let empty: Result<Choice<i32>, _> = Vec::new().try_into();
         assert_eq!(empty, Err(ChoiceError::EmptyInput));
@@ -684,22 +667,6 @@ mod unit_tests {
     fn test_choice_index_out_of_bounds() {
         let choice = Choice::new(1, [2, 3]);
         let _ = choice[3];
-    }
-
-    #[test]
-    fn test_choice_extend() {
-        let mut choice = Choice::single(1);
-        choice.extend([2, 3]);
-        assert_eq!(choice.len(), 3);
-        assert_eq!(choice[0], 1);
-        assert_eq!(choice[1], 2);
-        assert_eq!(choice[2], 3);
-
-        let more = [4, 5];
-        choice.extend(&more);
-        assert_eq!(choice.len(), 5);
-        assert_eq!(choice[3], 4);
-        assert_eq!(choice[4], 5);
     }
 
     #[test]

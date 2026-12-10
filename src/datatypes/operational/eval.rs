@@ -1,4 +1,5 @@
 use alloc::vec::Vec;
+use core::convert::Infallible;
 
 use super::{AnyBox, Node, Steps, TryContFn, TryProgram};
 
@@ -18,8 +19,11 @@ impl<H: 'static, A: 'static, E: 'static> TryProgram<H, A, E> {
     /// # Panics
     ///
     /// Panics if static type erasure invariants are violated during downcasting.
-    pub fn try_run(self, handler: &mut H) -> Result<A, E> {
-        let mut cur: Node<H, AnyBox, E> = self.into_any().take_node();
+    pub fn try_run(mut self, handler: &mut H) -> Result<A, E> {
+        let mut cur: Node<H, AnyBox, E> = match self.take_node() {
+            Node::Pure(val) => return Ok(val),
+            other => Self::from_node(other).into_any().take_node(),
+        };
         let mut stack: Vec<TryFrame<H, E>> = Vec::new();
 
         loop {
@@ -54,6 +58,16 @@ impl<H: 'static, A: 'static, E: 'static> TryProgram<H, A, E> {
                         .expect("statically guaranteed final return type"));
                 },
             }
+        }
+    }
+}
+
+impl<H: 'static, A: 'static> TryProgram<H, A, Infallible> {
+    /// Evaluates the program using `handler` with stack safety.
+    pub fn run(self, handler: &mut H) -> A {
+        match self.try_run(handler) {
+            Ok(val) => val,
+            Err(inf) => match inf {},
         }
     }
 }

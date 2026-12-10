@@ -1,8 +1,7 @@
-// Routines `unwrap` values that their setup closure always provides, so they cannot panic.
 // Wildcard arms match closed, bench-local enums, keeping the measured match shape unchanged.
-#![allow(clippy::missing_panics_doc, clippy::match_wildcard_for_single_variants)]
+#![allow(clippy::match_wildcard_for_single_variants)]
 
-use crate::harness::{BenchGroup, Harness};
+use crate::harness::BenchGroup;
 use rustica::datatypes::prism::Prism;
 use std::hint::black_box;
 
@@ -33,7 +32,11 @@ enum Level3 {
     Other,
 }
 
-fn bench_timing(group: &mut BenchGroup) {
+// `Prism::set`/`set_always` delegate to `modify`/`modify_always`, so the set benchmarks
+// cover both code paths.
+pub fn prism_benchmarks() {
+    let mut group = BenchGroup::new("Prism");
+
     let active_status = Status::Active("Alice".to_string());
     let inactive_status = Status::Inactive;
 
@@ -45,7 +48,35 @@ fn bench_timing(group: &mut BenchGroup) {
         Status::Active,
     );
 
-    // 1. Preview operations
+    let l1_prism = Prism::new(
+        |l: &Level1| match l {
+            Level1::Next(l2) => Some(l2),
+            _ => None,
+        },
+        Level1::Next,
+    );
+
+    let l2_prism = Prism::new(
+        |l: &Level2| match l {
+            Level2::Next(l3) => Some(l3),
+            _ => None,
+        },
+        Level2::Next,
+    );
+
+    let l3_prism = Prism::new(
+        |l: &Level3| match l {
+            Level3::Value(val) => Some(val),
+            _ => None,
+        },
+        Level3::Value,
+    );
+
+    let deep_prism = l1_prism.then(l2_prism).then(l3_prism);
+
+    let deep_target = Level1::Next(Level2::Next(Level3::Value("nested_leaf".to_string())));
+
+    // Timing: preview operations
     group.bench_fn("direct_borrow_baseline", || {
         black_box(match &active_status {
             Status::Active(name) => Some(name.as_str()),
@@ -65,7 +96,7 @@ fn bench_timing(group: &mut BenchGroup) {
         black_box(active_prism.to_value(black_box(&active_status)));
     });
 
-    // 2. Set operations
+    // Timing: set operations
     group.bench_fn("set_same_value", || {
         black_box(active_prism.set(black_box(active_status.clone()), "Alice".to_string()));
     });
@@ -82,48 +113,7 @@ fn bench_timing(group: &mut BenchGroup) {
         black_box(active_prism.set(black_box(inactive_status.clone()), "Bob".to_string()));
     });
 
-    // 3. Modify operations
-    group.bench_fn("modify_same_value", || {
-        black_box(active_prism.modify(black_box(active_status.clone()), Clone::clone));
-    });
-
-    group.bench_fn("modify_always_same_value", || {
-        black_box(active_prism.modify_always(black_box(active_status.clone()), Clone::clone));
-    });
-
-    group.bench_fn("modify_hit", || {
-        black_box(active_prism.modify(black_box(active_status.clone()), |name| name.clone() + "!"));
-    });
-
-    // 4. Multi-level composition
-    let l1_prism = Prism::new(
-        |l: &Level1| match l {
-            Level1::Next(l2) => Some(l2),
-            _ => None,
-        },
-        Level1::Next,
-    );
-
-    let l2_prism = Prism::new(
-        |l: &Level2| match l {
-            Level2::Next(l3) => Some(l3),
-            _ => None,
-        },
-        Level2::Next,
-    );
-
-    let l3_prism = Prism::new(
-        |l: &Level3| match l {
-            Level3::Value(val) => Some(val),
-            _ => None,
-        },
-        Level3::Value,
-    );
-
-    let deep_prism = l1_prism.then(l2_prism).then(l3_prism);
-
-    let deep_target = Level1::Next(Level2::Next(Level3::Value("nested_leaf".to_string())));
-
+    // Timing: 3-level composition
     group.bench_fn("composed_3level_preview_hit", || {
         black_box(deep_prism.preview(black_box(&deep_target)));
     });
@@ -135,122 +125,51 @@ fn bench_timing(group: &mut BenchGroup) {
     group.bench_fn("composed_3level_set_hit", || {
         black_box(deep_prism.set(black_box(deep_target.clone()), "updated_leaf".to_string()));
     });
-}
 
-fn bench_memory(group: &mut BenchGroup) {
-    let active_status = Status::Active("Alice".to_string());
-
-    let active_prism = Prism::new(
-        |s: &Status| match s {
-            Status::Active(name) => Some(name),
-            _ => None,
-        },
-        Status::Active,
-    );
-
+    // Memory
     group.bench_memory(
-        "preview_hit",
-        || Some(active_status.clone()),
-        |state| {
-            let s = state.take().unwrap();
+        "mem_preview_hit",
+        || active_status.clone(),
+        |s| {
             black_box(active_prism.preview(&s));
         },
     );
 
     group.bench_memory(
-        "to_value_hit",
-        || Some(active_status.clone()),
-        |state| {
-            let s = state.take().unwrap();
-            black_box(active_prism.to_value(&s));
-        },
+        "mem_to_value_hit",
+        || active_status.clone(),
+        |s| active_prism.to_value(&s),
     );
 
     group.bench_memory(
-        "set_same_value",
-        || Some((active_status.clone(), "Alice".to_string())),
-        |state| {
-            let (s, val) = state.take().unwrap();
-            black_box(active_prism.set(s, val));
-        },
+        "mem_set_same_value",
+        || (active_status.clone(), "Alice".to_string()),
+        |(s, val)| active_prism.set(s, val),
     );
 
     group.bench_memory(
-        "set_always_same_value",
-        || Some((active_status.clone(), "Alice".to_string())),
-        |state| {
-            let (s, val) = state.take().unwrap();
-            black_box(active_prism.set_always(s, val));
-        },
+        "mem_set_always_same_value",
+        || (active_status.clone(), "Alice".to_string()),
+        |(s, val)| active_prism.set_always(s, val),
     );
 
     group.bench_memory(
-        "set_hit",
-        || Some((active_status.clone(), "Bob".to_string())),
-        |state| {
-            let (s, val) = state.take().unwrap();
-            black_box(active_prism.set(s, val));
-        },
+        "mem_set_hit",
+        || (active_status.clone(), "Bob".to_string()),
+        |(s, val)| active_prism.set(s, val),
     );
 
     group.bench_memory(
-        "modify_same_value",
-        || Some(active_status.clone()),
-        |state| {
-            let s = state.take().unwrap();
-            black_box(active_prism.modify(s, Clone::clone));
-        },
-    );
-
-    let l1_prism = Prism::new(
-        |l: &Level1| match l {
-            Level1::Next(l2) => Some(l2),
-            _ => None,
-        },
-        Level1::Next,
-    );
-
-    let l2_prism = Prism::new(
-        |l: &Level2| match l {
-            Level2::Next(l3) => Some(l3),
-            _ => None,
-        },
-        Level2::Next,
-    );
-
-    let l3_prism = Prism::new(
-        |l: &Level3| match l {
-            Level3::Value(val) => Some(val),
-            _ => None,
-        },
-        Level3::Value,
-    );
-
-    let deep_prism = l1_prism.then(l2_prism).then(l3_prism);
-
-    let deep_target = Level1::Next(Level2::Next(Level3::Value("nested_leaf".to_string())));
-
-    group.bench_memory(
-        "composed_3level_preview_hit",
-        || Some(deep_target.clone()),
-        |state| {
-            let s = state.take().unwrap();
+        "mem_composed_3level_preview_hit",
+        || deep_target.clone(),
+        |s| {
             black_box(deep_prism.preview(&s));
         },
     );
 
     group.bench_memory(
-        "composed_3level_set_same_value",
-        || Some((deep_target.clone(), "nested_leaf".to_string())),
-        |state| {
-            let (s, val) = state.take().unwrap();
-            black_box(deep_prism.set(s, val));
-        },
+        "mem_composed_3level_set_same_value",
+        || (deep_target.clone(), "nested_leaf".to_string()),
+        |(s, val)| deep_prism.set(s, val),
     );
-}
-
-pub fn prism_benchmarks(harness: &Harness) {
-    let mut group = harness.benchmark_group("Prism");
-    bench_timing(&mut group);
-    bench_memory(&mut group);
 }

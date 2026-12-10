@@ -16,6 +16,7 @@ impl<E> NonEmptyErrors<E> {
         Self(vec![first])
     }
 
+    #[cfg(any(test, feature = "quickcheck"))]
     pub(crate) fn try_from_vec(errors: Vec<E>) -> Option<Self> {
         (!errors.is_empty()).then_some(Self(errors))
     }
@@ -53,7 +54,7 @@ impl<E> NonEmptyErrors<E> {
     where
         E: Clone,
     {
-        (!slice.is_empty()).then_some(Self(slice.to_vec()))
+        (!slice.is_empty()).then(|| Self(slice.to_vec()))
     }
 
     /// Converts into a `Vec<E>`.
@@ -280,13 +281,6 @@ impl<T, E> Validated<T, E> {
         }
     }
 
-    pub(crate) fn into_error_opt(self) -> Option<NonEmptyErrors<E>> {
-        match self {
-            Self::Valid(_) => None,
-            Self::Invalid(es) => Some(es),
-        }
-    }
-
     /// Returns the inner value.
     ///
     /// # Panics
@@ -306,10 +300,7 @@ impl<T, E> Validated<T, E> {
 
     /// Returns the inner value or `default`.
     pub fn unwrap_or(self, default: T) -> T {
-        match self {
-            Self::Valid(x) => x,
-            Self::Invalid(_) => default,
-        }
+        self.into_option().unwrap_or(default)
     }
 
     /// Returns the error collection.
@@ -498,7 +489,7 @@ mod tests {
     #[test]
     fn test_non_empty_errors_deref_mut() {
         let mut errors = NonEmptyErrors::new("a".to_string());
-        errors.push("b".to_string());
+        errors.extend(["b".to_string()]);
         assert_eq!(errors.len(), 2);
         assert!(!errors.is_empty());
 

@@ -11,8 +11,15 @@ enum Frame<F> {
     ZipLeftDone(AnyValue, ZipFn<AnyValue>),
 }
 
-fn unwrap_arc<T: Clone>(arc: Arc<T>) -> T {
-    Arc::try_unwrap(arc).unwrap_or_else(|a| (*a).clone())
+fn eval_suspend<F, A, Interp, E>(
+    cmd: F, cont: &Arc<dyn Fn(AnyValue) -> Result<A, &'static str> + Send + Sync + 'static>,
+    interp: &mut Interp,
+) -> Result<A, FreeError<E>>
+where
+    Interp: FnMut(F) -> Result<AnyValue, E>,
+{
+    let effect_res = interp(cmd).map_err(FreeError::Interpreter)?;
+    cont(effect_res).map_err(|expected| FreeError::TypeMismatch { expected })
 }
 
 impl<F, A> Free<F, A> {
@@ -27,49 +34,47 @@ impl<F, A> Free<F, A> {
         A: Send + Sync + Clone + 'static,
         Interp: FnMut(F) -> Result<AnyValue, E>,
     {
+        let mut stack: Vec<Frame<F>> = Vec::new();
         let mut cur: Node<F, AnyValue> = match self.node() {
             Node::Pure(a) => return Ok(a.clone()),
-            Node::Suspend(cmd, cont) => {
-                let effect_res = interp(cmd.clone()).map_err(FreeError::Interpreter)?;
-                return cont(effect_res).map_err(|expected| FreeError::TypeMismatch { expected });
+            Node::Suspend(cmd, cont) => return eval_suspend(cmd.clone(), cont, &mut interp),
+            Node::Then(left, right) => {
+                stack.push(Frame::ThenNext(Arc::clone(right)));
+                Arc::unwrap_or_clone(Arc::clone(left)).take_node()
             },
-            Node::Bind(..) | Node::Then(..) | Node::Zip(..) => self.to_any().take_node(),
+            Node::Bind(..) | Node::Zip(..) => self.to_any().take_node(),
         };
-        let mut stack: Vec<Frame<F>> = Vec::new();
 
         loop {
             let value = match cur {
                 Node::Bind(sub, cont) => {
                     stack.push(Frame::BindCont(cont));
-                    cur = unwrap_arc(sub).take_node();
+                    cur = Arc::unwrap_or_clone(sub).take_node();
                     continue;
                 },
                 Node::Then(left, right) => {
                     stack.push(Frame::ThenNext(right));
-                    cur = unwrap_arc(left).take_node();
+                    cur = Arc::unwrap_or_clone(left).take_node();
                     continue;
                 },
                 Node::Zip(left, right, combine) => {
                     stack.push(Frame::ZipRight(right, combine));
-                    cur = unwrap_arc(left).take_node();
+                    cur = Arc::unwrap_or_clone(left).take_node();
                     continue;
                 },
                 Node::Pure(val) => val,
-                Node::Suspend(cmd, cont) => {
-                    let effect_res = interp(cmd).map_err(FreeError::Interpreter)?;
-                    cont(effect_res).map_err(|expected| FreeError::TypeMismatch { expected })?
-                },
+                Node::Suspend(cmd, cont) => eval_suspend(cmd, &cont, &mut interp)?,
             };
             match stack.pop() {
                 Some(Frame::BindCont(next_cont)) => {
                     cur = next_cont(value).take_node();
                 },
                 Some(Frame::ThenNext(next_comp)) => {
-                    cur = unwrap_arc(next_comp).take_node();
+                    cur = Arc::unwrap_or_clone(next_comp).take_node();
                 },
                 Some(Frame::ZipRight(right, combine)) => {
                     stack.push(Frame::ZipLeftDone(value, combine));
-                    cur = unwrap_arc(right).take_node();
+                    cur = Arc::unwrap_or_clone(right).take_node();
                 },
                 Some(Frame::ZipLeftDone(left_value, combine)) => {
                     cur = Node::Pure(combine(left_value, value));

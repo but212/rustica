@@ -277,6 +277,67 @@ where
 #[allow(clippy::missing_panics_doc)]
 mod tests {
     use super::*;
+    use alloc::format;
+    use alloc::sync::Arc;
+    use core::sync::atomic::{AtomicBool, Ordering};
+
+    #[test]
+    fn context_error_creation_and_stack_formatting() {
+        let created = ContextError::new("file not found");
+        assert_eq!(*created.error(), "file not found");
+        assert!(created.contexts().is_empty());
+        assert_eq!(created.into_error(), "file not found");
+
+        let stacked = ContextError::new("connection refused")
+            .with_context("database error")
+            .with_context("application start failed");
+        assert_eq!(*stacked.error(), "connection refused");
+        assert_eq!(
+            stacked.contexts(),
+            ["application start failed", "database error"].as_slice()
+        );
+        assert_eq!(
+            stacked.error_chain(),
+            "application start failed -> database error"
+        );
+        assert_eq!(
+            format!("{stacked}"),
+            "application start failed -> database error"
+        );
+    }
+
+    #[test]
+    fn context_error_conversions_and_source_chain() {
+        #[derive(Debug)]
+        struct RootErr;
+        impl core::fmt::Display for RootErr {
+            fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+                f.write_str("file not found")
+            }
+        }
+        impl core::error::Error for RootErr {}
+
+        let mapped = ContextError::new(404)
+            .with_context("not found")
+            .map_error(|code| format!("HTTP {code}"));
+        assert_eq!(mapped.error(), "HTTP 404");
+        assert_eq!(mapped.contexts(), ["not found"].as_slice());
+
+        let from_raw: ContextError<&str> = "raw error".into();
+        assert_eq!(*from_raw.error(), "raw error");
+        assert!(from_raw.contexts().is_empty());
+
+        let owned = String::from("by ref");
+        let multi = ContextError::new("core")
+            .with_contexts(["step 1", "step 2"])
+            .with_context(&owned);
+        assert_eq!(multi.contexts(), ["by ref", "step 2", "step 1"].as_slice());
+
+        let ctx_err = ContextError::new(RootErr).with_context("reading config");
+        let std_err: &dyn core::error::Error = &ctx_err;
+        let src = std_err.source().expect("source must be present");
+        assert_eq!(format!("{src}"), "file not found");
+    }
 
     #[test]
     fn accumulate_context_preserves_all_entries() {
@@ -327,9 +388,31 @@ mod tests {
 
     #[test]
     fn context_macro_defers_formatting_until_error_path() {
-        let lazy = crate::context!("value {}", 7);
-        let ok: Result<(), ContextError<&str>> = with_context_result(Ok(()), lazy);
-        assert!(ok.is_ok());
+        let ok_evaluated = Arc::new(AtomicBool::new(false));
+        let ok_flag = Arc::clone(&ok_evaluated);
+        let ok: Result<i32, ContextError<&str>> = with_context_result(
+            Ok(42),
+            crate::context!("value {}", {
+                ok_flag.store(true, Ordering::SeqCst);
+                7
+            }),
+        );
+        assert_eq!(ok, Ok(42));
+        assert!(!ok_evaluated.load(Ordering::SeqCst));
+
+        let err_evaluated = Arc::new(AtomicBool::new(false));
+        let err_flag = Arc::clone(&err_evaluated);
+        let err = with_context_result::<(), &str, _>(
+            Err("root"),
+            crate::context!("value {}", {
+                err_flag.store(true, Ordering::SeqCst);
+                7
+            }),
+        )
+        .unwrap_err();
+        assert!(err_evaluated.load(Ordering::SeqCst));
+        assert_eq!(*err.error(), "root");
+        assert_eq!(err.contexts(), ["value 7"].as_slice());
     }
 
     // Compile-time witness: `const fn` accessors must stay usable in const contexts.

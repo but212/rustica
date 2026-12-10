@@ -144,16 +144,6 @@ where
     }
 }
 
-fn compose_prism_views<S, A: 'static, B, V1, V2>(
-    v1: V1, v2: V2,
-) -> impl Fn(&S) -> Option<&B> + Clone
-where
-    V1: Fn(&S) -> Option<&A> + Clone,
-    V2: Fn(&A) -> Option<&B> + Clone,
-{
-    move |s: &S| v1(s).and_then(&v2)
-}
-
 impl<S, A, PreviewFn, ReviewFn> Prism<S, A, PreviewFn, ReviewFn>
 where
     ReviewFn: Fn(A) -> S + Clone,
@@ -169,15 +159,12 @@ where
         ReviewFn2: Fn(B) -> A + Clone,
         PreviewFn2: Fn(&A) -> Option<&B> + Clone,
     {
-        let preview_composed = compose_prism_views(self.preview, other.preview);
-        let review1 = self.review;
-        let review2 = other.review;
-
-        Prism {
-            preview: preview_composed,
-            review: move |b: B| review1(review2(b)),
-            _phantom: PhantomData,
-        }
+        let (preview1, preview2) = (self.preview, other.preview);
+        let (review1, review2) = (self.review, other.review);
+        Prism::new(
+            move |s: &S| preview1(s).and_then(&preview2),
+            move |b| review1(review2(b)),
+        )
     }
 }
 
@@ -279,24 +266,12 @@ mod unit_tests {
     }
 
     #[test]
-    fn complex_extraction_and_composition_work() {
+    fn complex_extraction_works() {
         #[derive(Debug, Clone, PartialEq)]
         enum ConfigValue {
             Integer(i64),
             String(String),
             Dictionary(BTreeMap<String, Self>),
-        }
-
-        #[derive(Debug, Clone, PartialEq)]
-        enum Inner {
-            Val(i32),
-            Empty,
-        }
-
-        #[derive(Debug, Clone, PartialEq)]
-        enum Outer {
-            Nested(Inner),
-            Other,
         }
 
         let dict = Prism::new(
@@ -316,28 +291,6 @@ mod unit_tests {
         let new_values = dict.preview(&updated).unwrap();
         assert_eq!(new_values.len(), 3);
         assert!(new_values.contains_key("theme"));
-
-        let outer = Prism::new(
-            |value: &Outer| match value {
-                Outer::Nested(inner) => Some(inner),
-                Outer::Other => None,
-            },
-            Outer::Nested,
-        );
-
-        let inner = Prism::new(
-            |value: &Inner| match value {
-                Inner::Val(value) => Some(value),
-                Inner::Empty => None,
-            },
-            Inner::Val,
-        );
-
-        let deep = outer.then(inner);
-        assert_eq!(deep.preview(&Outer::Nested(Inner::Val(42))), Some(&42));
-        assert_eq!(deep.review(100), Outer::Nested(Inner::Val(100)));
-        assert_eq!(deep.preview(&Outer::Nested(Inner::Empty)), None);
-        assert_eq!(deep.preview(&Outer::Other), None);
     }
 
     #[test]

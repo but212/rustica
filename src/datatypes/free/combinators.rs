@@ -78,7 +78,7 @@ impl<F, A> Free<F, A> {
 
     /// Combines `self` and `other` using a binary function.
     ///
-    /// If `self` is pure, maps `other` directly without creating a `Zip` node. Otherwise,
+    /// If either operand is pure, maps the other directly without creating a `Zip` node. Otherwise,
     /// constructs a `Zip` AST node that owns both sub-computations rather than capturing
     /// them in a continuation.
     ///
@@ -97,6 +97,10 @@ impl<F, A> Free<F, A> {
         if let Some(a) = self.as_pure() {
             let a = a.clone();
             return other.map(move |b| f(a.clone(), b));
+        }
+        if let Some(b) = other.as_pure() {
+            let b = b.clone();
+            return self.map(move |a| f(a, b.clone()));
         }
         let left = Arc::new(self.to_any());
         let right = Arc::new(other.to_any());

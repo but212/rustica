@@ -1,16 +1,13 @@
 #![doc = include_str!("../../../docs/datatypes/operational.md")]
 
-mod debug;
 mod eval;
 #[cfg(test)]
 mod fixtures;
-mod program;
 mod teardown;
-
-pub use program::Program;
 
 use core::any::Any;
 use core::convert::Infallible;
+use core::fmt;
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
@@ -95,10 +92,29 @@ impl<H, E> IntoIterator for Steps<H, E> {
     }
 }
 
+/// Infallible Operational Monad computation.
+///
+/// Alias of [`TryProgram<H, A, Infallible>`]; it shares every constructor and inspector of [`TryProgram`].
+pub type Program<H, A> = TryProgram<H, A, Infallible>;
+
 /// Fallible Operational Monad computation with domain error `E`.
 #[repr(transparent)]
 pub struct TryProgram<H, A, E> {
     node: Option<Node<H, A, E>>,
+}
+
+// Non-recursive Debug implementation summarizing sub-computations without traversing children.
+impl<H, A: fmt::Debug, E> fmt::Debug for TryProgram<H, A, E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.node {
+            Some(Node::Pure(a)) => f.debug_tuple("Pure").field(a).finish(),
+            Some(Node::Suspend(_)) => f.debug_tuple("Suspend").field(&"<command>").finish(),
+            Some(Node::Bind(_, _) | Node::Then(_, _)) => {
+                f.debug_tuple("Bind").field(&"<sub-computation>").finish()
+            },
+            None => f.debug_tuple("Consumed").finish(),
+        }
+    }
 }
 
 impl<H, A, E> TryProgram<H, A, E> {
@@ -113,7 +129,7 @@ impl<H, A, E> TryProgram<H, A, E> {
     /// # Panics
     ///
     /// Panics if the internal node has already been consumed.
-    const fn take_node(&mut self) -> Node<H, A, E> {
+    fn take_node(&mut self) -> Node<H, A, E> {
         self.node.take().expect("TryProgram node already consumed")
     }
 }
@@ -251,6 +267,11 @@ impl<H: 'static, A: 'static, E: 'static> TryProgram<H, A, E> {
 #[cfg(test)]
 #[allow(clippy::missing_panics_doc)]
 mod tests {
+    use alloc::format;
+    use alloc::string::String;
+    use alloc::vec;
+    use alloc::vec::Vec;
+
     use super::fixtures::*;
     use super::*;
 
@@ -301,6 +322,157 @@ mod tests {
         let mut calc = CalcInterpreter { current: 0 };
         let res = prog.run(&mut calc);
         assert_eq!(*res.downcast::<i32>().unwrap(), 99);
+    }
+
+    #[test]
+    fn test_predicates_and_debug() {
+        let pure_p: Program<CalcInterpreter, i32> = Program::pure(42);
+        assert!(pure_p.is_pure());
+        assert!(!pure_p.is_suspend());
+        assert!(!pure_p.is_bind());
+        assert_eq!(format!("{pure_p:?}"), "Pure(42)");
+
+        let susp_p: Program<CalcInterpreter, ()> = Add(1).suspend();
+        assert!(!susp_p.is_pure());
+        assert!(susp_p.is_suspend());
+        assert!(!susp_p.is_bind());
+        assert_eq!(format!("{susp_p:?}"), "Suspend(\"<command>\")");
+
+        let bound_p = susp_p.and_then(|()| Program::pure(10));
+        assert!(!bound_p.is_pure());
+        assert!(!bound_p.is_suspend());
+        assert!(bound_p.is_bind());
+        assert_eq!(format!("{bound_p:?}"), "Bind(\"<sub-computation>\")");
+
+        let and_then_p: Program<CalcInterpreter, i32> =
+            Add(1).suspend().and_then(|()| Program::pure(10));
+        assert!(and_then_p.is_bind());
+
+        // TryProgram predicates
+        let try_pure: TryProgram<FallibleCalc, i32, &str> = TryProgram::pure(99);
+        assert!(try_pure.is_pure());
+        assert!(!try_pure.is_suspend());
+        assert!(!try_pure.is_bind());
+
+        let try_susp: TryProgram<FallibleCalc, (), &str> = Add(1).try_suspend();
+        assert!(try_susp.is_suspend());
+
+        let try_bound = try_susp.and_then(|()| TryProgram::pure(100));
+        assert!(try_bound.is_bind());
+
+        let try_and_then: TryProgram<FallibleCalc, i32, &str> =
+            Add(1).try_suspend().and_then(|()| TryProgram::pure(100));
+        assert!(try_and_then.is_bind());
+    }
+
+    #[test]
+    fn test_statically_typed_pipeline() {
+        // Test Command::suspend extension method and Program::suspend
+        let program: Program<CalcInterpreter, String> = Add(10)
+            .suspend()
+            .then(Multiply(3).suspend())
+            .then(Fetch.suspend())
+            .and_then(|num| Add(num).suspend()) // 30 + 30 = 60
+            .then(Stringify.suspend());
+
+        let mut interpreter = CalcInterpreter { current: 0 };
+        let output = program.run(&mut interpreter);
+        assert_eq!(output, "Result: 60");
+    }
+
+    #[test]
+    fn test_monad_laws() {
+        type P = Program<CalcInterpreter, i32>;
+
+        // Observable behavior = (result, final interpreter state); programs are consumed by `run`.
+        fn observe(p: P) -> (i32, i32) {
+            let mut interp = CalcInterpreter { current: 3 };
+            let result = p.run(&mut interp);
+            (result, interp.current)
+        }
+
+        let f = |x: i32| Add(x).suspend().and_then(move |()| P::pure(x * 2));
+        let g = |x: i32| {
+            Multiply(x + 1)
+                .suspend()
+                .and_then(move |()| P::pure(x + 100))
+        };
+
+        // Left identity: pure(a).and_then(f) == f(a)
+        assert_eq!(observe(P::pure(5).and_then(f)), observe(f(5)));
+
+        // Laws only relate two sides, so a defect that hits both sides alike (e.g. dropping
+        // `g`) passes them; the expected (result, final state) of `m.and_then(f).and_then(g)`
+        // is pinned too.
+        #[allow(clippy::type_complexity)]
+        let ms: [(&str, fn() -> P, (i32, i32)); 2] = [
+            ("pure", || P::pure(5), (110, 88)),
+            ("suspend", || Fetch.suspend(), (106, 42)),
+        ];
+        for (name, m, expected) in ms {
+            assert_eq!(
+                observe(m().and_then(f).and_then(g)),
+                expected,
+                "expected outcome: {name}"
+            );
+
+            // Right identity: m.and_then(pure) == m
+            assert_eq!(
+                observe(m().and_then(P::pure)),
+                observe(m()),
+                "right identity: {name}"
+            );
+
+            // Associativity: m.and_then(f).and_then(g) == m.and_then(|x| f(x).and_then(g))
+            assert_eq!(
+                observe(m().and_then(f).and_then(g)),
+                observe(m().and_then(move |x| f(x).and_then(g))),
+                "associativity: {name}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_rc_refcell_command_pipeline() {
+        use alloc::rc::Rc;
+        use core::cell::RefCell;
+
+        struct LocalPushCmd(Rc<RefCell<Vec<i32>>>, i32);
+        impl Command for LocalPushCmd {
+            type Output = Rc<RefCell<Vec<i32>>>;
+        }
+
+        struct LocalHandler;
+        impl Handler<LocalPushCmd> for LocalHandler {
+            fn handle(&mut self, cmd: LocalPushCmd) -> Rc<RefCell<Vec<i32>>> {
+                cmd.0.borrow_mut().push(cmd.1);
+                cmd.0
+            }
+        }
+
+        let shared = Rc::new(RefCell::new(vec![1]));
+        let prog: Program<LocalHandler, Rc<RefCell<Vec<i32>>>> =
+            LocalPushCmd(Rc::clone(&shared), 2)
+                .suspend()
+                .and_then(|rc| LocalPushCmd(rc, 3).suspend());
+
+        let mut handler = LocalHandler;
+        let result = prog.run(&mut handler);
+        assert_eq!(*result.borrow(), vec![1, 2, 3]);
+        assert_eq!(*shared.borrow(), vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn program_is_the_infallible_try_program() {
+        fn run_infallible<H: 'static, A: 'static>(
+            program: TryProgram<H, A, Infallible>, handler: &mut H,
+        ) -> A {
+            program.run(handler)
+        }
+
+        let program: Program<CalcInterpreter, i32> = Add(7).suspend().then(Fetch.suspend());
+        let mut interpreter = CalcInterpreter { current: 0 };
+        assert_eq!(run_infallible(program, &mut interpreter), 7);
     }
 
     // Compile-time witnesses: `const fn` accessors/constructors must stay usable in const contexts.

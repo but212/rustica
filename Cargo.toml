@@ -1,7 +1,6 @@
 [package]
 name = "rustica"
 version = "0.22.0"
-authors = ["jeong-il suk <wjddlf211@naver.com>"]
 edition = "2024"
 rust-version = "1.88.0"
 description = "Rustica is a functional programming library for the Rust language."
@@ -26,9 +25,6 @@ quickcheck_macros = "1.0"
 serde_json = "1.0"
 
 [features]
-default = []
-serde = ["dep:serde"]
-quickcheck = ["dep:quickcheck"]
 full = ["serde", "quickcheck"]
 # Canary flag for in-progress (WIP) features; currently an alias of `full`.
 develop = ["full"]

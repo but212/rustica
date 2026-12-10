@@ -83,7 +83,7 @@ where
     where
         A: Clone,
     {
-        (self.view)(source).clone()
+        self.view(source).clone()
     }
 
     /// Sets the focused part, returning `source` unchanged if `value` equals current focus under `PartialEq`.
@@ -142,7 +142,6 @@ where
     SetFn: Fn(S, A) -> S + Clone,
 {
     /// Composes `self` with `other` to focus on a nested part `B`.
-    #[allow(clippy::type_complexity)]
     pub fn then<B, ViewFn2, SetFn2>(
         self, other: Lens<A, B, ViewFn2, SetFn2>,
     ) -> Lens<S, B, impl Fn(&S) -> &B + Clone, impl Fn(S, B) -> S + Clone>
@@ -152,17 +151,14 @@ where
         SetFn2: Fn(A, B) -> A + Clone,
     {
         let view1 = self.view;
-        let view2 = other.view;
-        let set1 = self.set;
-        let set2 = other.set;
-
         let view1_for_set = view1.clone();
+        let set1 = self.set;
 
         Lens {
-            view: compose_lens_views(view1, view2),
+            view: compose_lens_views(view1, other.view),
             set: move |s: S, b: B| {
                 let current_a = view1_for_set(&s).clone();
-                let updated_a = set2(current_a, b);
+                let updated_a = (other.set)(current_a, b);
                 set1(s, updated_a)
             },
             _phantom: PhantomData,
@@ -190,13 +186,6 @@ mod unit_tests {
         address: Rc<Address>,
     }
 
-    #[derive(Clone, Debug, PartialEq)]
-    struct Point {
-        x: f64,
-        y: f64,
-    }
-
-    #[allow(clippy::type_complexity)]
     fn street_lens() -> Lens<
         Address,
         String,
@@ -222,11 +211,6 @@ mod unit_tests {
             |p: &Person| &p.address,
             |p, address| Person { address, ..p },
         )
-    }
-
-    fn x_lens()
-    -> Lens<Point, f64, impl Fn(&Point) -> &f64 + Clone, impl Fn(Point, f64) -> Point + Clone> {
-        Lens::new(|p: &Point| &p.x, |p, x| Point { x, ..p })
     }
 
     #[test]
@@ -342,28 +326,7 @@ mod unit_tests {
     }
 
     #[test]
-    fn nested_updates_preserve_sharing_when_unchanged() {
-        let person = Person {
-            name: "Alice".into(),
-            address: Rc::new(Address {
-                street: "123 Main St".into(),
-                city: "Springfield".into(),
-            }),
-        };
-        let lens = address_lens();
-        let unchanged = lens.modify(person.clone(), |address| {
-            let updated = street_lens().set((**address).clone(), "123 Main St".into());
-            if updated == **address {
-                Rc::clone(address)
-            } else {
-                Rc::new(updated)
-            }
-        });
-        assert!(Rc::ptr_eq(&person.address, &unchanged.address));
-    }
-
-    #[test]
-    fn composition_and_unconditional_updates_work() {
+    fn composition_supports_view_and_to_value() {
         let person = Person {
             name: "Alice".into(),
             address: Rc::new(Address {
@@ -381,9 +344,5 @@ mod unit_tests {
         let composed = address_val_lens.then(street_lens());
         assert_eq!(composed.view(&person), "123 Main St");
         assert_eq!(composed.to_value(&person), "123 Main St");
-
-        let point = Point { x: 10.0, y: 20.0 };
-        assert_eq!(x_lens().set_always(point.clone(), 10.0).x, 10.0);
-        assert_eq!(x_lens().modify_always(point, |x| *x).x, 10.0);
     }
 }

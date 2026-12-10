@@ -40,10 +40,7 @@ impl<T, E> Validated<T, E> {
     where
         G: FnMut(E) -> F,
     {
-        match self {
-            Self::Valid(x) => Validated::Valid(x),
-            Self::Invalid(es) => Validated::Invalid(es.map(g)),
-        }
+        self.bimap(|x| x, g)
     }
 
     /// Maps `f` over a valid value or `g` over each error.
@@ -187,9 +184,9 @@ impl<T, E> Validated<T, E> {
             },
             (v1, v2, v3) => {
                 let errs = [
-                    v1.into_error_opt(),
-                    v2.into_error_opt(),
-                    v3.into_error_opt(),
+                    v1.into_error_payload().ok(),
+                    v2.into_error_payload().ok(),
+                    v3.into_error_payload().ok(),
                 ];
                 let combined = NonEmptyErrors::combine_multiple(errs)
                     .expect("at least one error must be present in invalid arm");
@@ -222,7 +219,9 @@ impl<T, E> Validated<T, E> {
     /// assert_eq!(valid1.combine_errors(valid2), None);
     /// ```
     pub fn combine_errors(self, other: Self) -> Option<NonEmptyErrors<E>> {
-        self.into_error_opt().combine(other.into_error_opt())
+        self.into_error_payload()
+            .ok()
+            .combine(other.into_error_payload().ok())
     }
 
     /// Recovers using a closure given all accumulated errors.
@@ -243,10 +242,7 @@ impl<T, E> Validated<T, E> {
     /// Replaces errors with a `default` fallback value.
     #[must_use]
     pub fn recover_with(self, default: T) -> Self {
-        match self {
-            Self::Valid(v) => Self::Valid(v),
-            Self::Invalid(_) => Self::Valid(default),
-        }
+        Self::Valid(self.unwrap_or(default))
     }
 }
 
