@@ -152,7 +152,7 @@ mod tests {
     #[test]
     fn test_invalid_iterators_and_slices() {
         let valid: Validated<i32, String> = Validated::valid(42);
-        assert!(valid.error_slice().is_empty());
+        assert_eq!(valid.error_slice(), &[] as &[String]);
         assert!(valid.error_payload().is_none());
 
         let mut invalid: Validated<i32, String> =

@@ -99,6 +99,7 @@ mod tests {
 
     /// Small-depth ownership checks for the Miri CI job (deep chains are too slow under Miri).
     #[test]
+    #[allow(clippy::missing_panics_doc)]
     fn test_free_miri_ownership_and_drop() {
         use alloc::sync::Arc;
 

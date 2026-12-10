@@ -160,6 +160,12 @@ impl<T> Choice<T> {
         Choice::of_many(self.into_iter().flatten()).ok_or(ChoiceError::EmptyFlatten)
     }
 
+    /// Evaluates `f` on `self.primary` and then each alternative in order, returning the first `Ok`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the accumulated error `A` (initialized by `init` and extended by `push`) if `f`
+    /// returns `Err` for `self.primary` and every alternative.
     fn try_each_with<R, E, A, F, Init, Push>(
         &self, mut f: F, init: Init, mut push: Push,
     ) -> Result<R, A>

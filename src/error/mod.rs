@@ -285,7 +285,7 @@ mod tests {
     fn context_error_creation_and_stack_formatting() {
         let created = ContextError::new("file not found");
         assert_eq!(*created.error(), "file not found");
-        assert!(created.contexts().is_empty());
+        assert_eq!(created.contexts(), &[] as &[String]);
         assert_eq!(created.into_error(), "file not found");
 
         let stacked = ContextError::new("connection refused")
@@ -325,7 +325,7 @@ mod tests {
 
         let from_raw: ContextError<&str> = "raw error".into();
         assert_eq!(*from_raw.error(), "raw error");
-        assert!(from_raw.contexts().is_empty());
+        assert_eq!(from_raw.contexts(), &[] as &[String]);
 
         let owned = String::from("by ref");
         let multi = ContextError::new("core")

@@ -574,15 +574,15 @@ mod tests {
         let other_ref: &[i32] = &other;
         let same_ref: &[i32] = &[1, 2];
 
-        assert!(errors != other[..]);
-        assert!(errors != other_ref);
-        assert!(errors != other.to_vec());
-        assert!(errors != other);
+        assert_ne!(errors, other[..]);
+        assert_ne!(errors, other_ref);
+        assert_ne!(errors, other.to_vec());
+        assert_ne!(errors, other);
 
-        assert!(errors == [1, 2][..]);
-        assert!(errors == same_ref);
-        assert!(errors == alloc::vec![1, 2]);
-        assert!(errors == [1, 2]);
+        assert_eq!(errors, [1, 2][..]);
+        assert_eq!(errors, same_ref);
+        assert_eq!(errors, alloc::vec![1, 2]);
+        assert_eq!(errors, [1, 2]);
     }
 
     #[test]
@@ -604,7 +604,7 @@ mod tests {
 
         let errs = NonEmptyErrors::from_first_and_iter(100, [200]);
         let err_shrinks: Vec<_> = errs.shrink().collect();
-        assert!(!err_shrinks.is_empty());
+        assert_ne!(err_shrinks, [] as [NonEmptyErrors<i32>; 0]);
         assert!(err_shrinks.iter().all(|e| !e.is_empty()));
         assert!(err_shrinks.iter().any(|e| e.len() == 1));
         assert!(err_shrinks.iter().any(|e| e[0] < 100));
@@ -627,7 +627,7 @@ mod tests {
             Validated::<i32, i32>::Invalid(NonEmptyErrors::from_first_and_iter(100, [200]))
                 .shrink()
                 .collect();
-        assert!(!invalid_shrinks.is_empty());
+        assert_ne!(invalid_shrinks, [] as [Validated<i32, i32>; 0]);
         assert!(invalid_shrinks.iter().all(|v| !v.error_slice().is_empty()));
         assert!(invalid_shrinks.iter().any(|v| v.error_slice().len() == 1));
         assert!(invalid_shrinks.iter().any(|v| v.error_slice()[0] < 100));
