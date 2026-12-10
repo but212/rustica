@@ -9,6 +9,10 @@ on:
     - cron: "0 0 * * 0"
   workflow_dispatch:
 
+env:
+  CARGO_TERM_COLOR: always
+  NIGHTLY_TOOLCHAIN: nightly-2026-08-20
+
 permissions:
   contents: read
 
@@ -18,14 +22,172 @@ concurrency:
 
 jobs:
   quality:
-    name: Quality
+    name: Code Quality and Security
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      RUSTFLAGS: "-D warnings -A deprecated"
+      CARGO_INCREMENTAL: 0
     permissions:
       contents: read
-    uses: ./.github/workflows/ci-quality.yml
+    steps:
+      - uses: ./.github/actions/rust-setup
+        with:
+          components: rustfmt, clippy
 
-  tests:
-    name: Tests
-    permissions:
-      contents: read
-    uses: ./.github/workflows/ci-tests.yml
+      - name: Check formatting
+        run: cargo fmt --all -- --check
 
+      - name: Run Clippy
+        run: cargo clippy --all-targets --all-features --locked -- -D warnings
+
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: cargo-deny
+
+      - name: Run cargo-deny
+        run: cargo deny check
+
+      - name: Build documentation and check links
+        shell: bash
+        run: |
+          RUSTDOCFLAGS="-D warnings -D rustdoc::broken_intra_doc_links --cfg docsrs" \
+          cargo doc --all-features --no-deps --locked
+
+  test:
+    name: Test on ${{ matrix.os }} (${{ matrix.features }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      RUSTFLAGS: "-D warnings"
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            features: ""
+          - os: windows-latest
+            features: ""
+          - os: macos-latest
+            features: ""
+          - os: ubuntu-latest
+            features: "--all-features"
+    steps:
+      - uses: ./.github/actions/rust-setup
+
+      - name: Run tests
+        env:
+          FEATURES: ${{ matrix.features }}
+        shell: bash
+        run: |
+          if [ -n "$FEATURES" ]; then
+            cargo test "$FEATURES" --locked --verbose
+          else
+            cargo test --locked --verbose
+          fi
+
+      - name: Run form_validation Example
+        if: matrix.features == '--all-features'
+        run: cargo run --example form_validation --locked --all-features
+
+      - name: Run dsl_interpretation Example
+        if: matrix.features == '--all-features'
+        run: cargo run --example dsl_interpretation --locked --all-features
+
+  msrv:
+    name: Test declared MSRV
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      RUSTFLAGS: "-D warnings"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read declared MSRV
+        id: msrv
+        shell: bash
+        run: |
+          MSRV="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["rust-version"])')"
+          echo "Testing with MSRV: $MSRV"
+          echo "version=$MSRV" >> "$GITHUB_OUTPUT"
+
+      - uses: ./.github/actions/rust-setup
+        with:
+          checkout: "false"
+          toolchain: ${{ steps.msrv.outputs.version }}
+
+      - name: Check all features on MSRV
+        run: |
+          cargo check --all-features --locked --verbose
+          cargo test --all-features --locked --verbose
+
+  nightly:
+    name: Test nightly and unused dependencies
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    env:
+      RUSTFLAGS: "-D warnings"
+      TOOLCHAIN: ${{ env.NIGHTLY_TOOLCHAIN }}
+    steps:
+      - uses: ./.github/actions/rust-setup
+        with:
+          toolchain: ${{ env.NIGHTLY_TOOLCHAIN }}
+
+      - name: Run nightly tests
+        run: cargo "+$TOOLCHAIN" test --all-features --locked --verbose
+
+      - name: Install cargo-udeps
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: cargo-udeps
+
+      - name: Run cargo-udeps
+        run: cargo "+$TOOLCHAIN" udeps --all-targets --all-features --locked
+
+  miri:
+    name: Miri ownership
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      RUSTFLAGS: "-D warnings"
+    steps:
+      - uses: ./.github/actions/rust-setup
+        with:
+          toolchain: ${{ env.NIGHTLY_TOOLCHAIN }}
+          components: miri
+          cache-targets: "false"
+
+      - name: Initialize Miri sysroot
+        env:
+          TOOLCHAIN: ${{ env.NIGHTLY_TOOLCHAIN }}
+        run: cargo "+$TOOLCHAIN" miri setup
+
+      - name: Run targeted Miri tests
+        env:
+          TOOLCHAIN: ${{ env.NIGHTLY_TOOLCHAIN }}
+        run: cargo "+$TOOLCHAIN" miri test --lib --locked miri_ownership_and_drop
+
+  mutants:
+    name: Mutation testing
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      RUSTFLAGS: "-D warnings"
+    steps:
+      - uses: ./.github/actions/rust-setup
+
+      - name: Install cargo-mutants
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: cargo-mutants
+
+      # Configuration (features, equivalent-mutant exclusions) lives in .cargo/mutants.toml.
+      - name: Run cargo-mutants
+        run: cargo mutants -j 2

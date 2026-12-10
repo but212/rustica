@@ -12,8 +12,12 @@
 )]
 
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::fs::{File, OpenOptions};
 use std::hint::black_box;
+use std::io::Write;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 /// Default number of warmup iterations before measurement.
@@ -55,6 +59,7 @@ pub struct BenchGroup<'a> {
     batch_iters: usize,
     /// Elements processed per operation, reported as throughput when set.
     throughput: Option<u64>,
+    markdown_rows: Vec<String>,
 }
 
 impl<'a> BenchGroup<'a> {
@@ -67,6 +72,7 @@ impl<'a> BenchGroup<'a> {
             measure_iters: DEFAULT_MEASURE_ITERS,
             batch_iters: DEFAULT_BATCH_ITERS,
             throughput: None,
+            markdown_rows: Vec::new(),
         }
     }
 
@@ -167,9 +173,19 @@ impl<'a> BenchGroup<'a> {
             "{}/{:<30} ... mean: {:>9} B  median: {:>9} B  p95: {:>9} B  min: {:>9} B  max: {:>9} B  (1 iters)",
             self.name, bench_name, bytes, bytes, bytes, bytes, bytes
         );
+        self.push_markdown_row(
+            bench_name,
+            &format!("{bytes} B"),
+            &format!("{bytes} B"),
+            &format!("{bytes} B"),
+            &format!("{bytes} B"),
+            &format!("{bytes} B"),
+            1,
+            "-",
+        );
     }
 
-    fn report_results(&self, bench_name: &str, durations: &[Duration]) {
+    fn report_results(&mut self, bench_name: &str, durations: &[Duration]) {
         let Some(stats) = summarize(durations) else {
             return;
         };
@@ -177,9 +193,14 @@ impl<'a> BenchGroup<'a> {
         let throughput_str = match self.throughput {
             Some(elements) if stats.mean > Duration::ZERO => {
                 let elem_per_sec = elements as f64 / stats.mean.as_secs_f64();
-                format!(" [{:.2} M elem/s]", elem_per_sec / 1_000_000.0)
+                format!("{:.2} M elem/s", elem_per_sec / 1_000_000.0)
             },
             _ => String::new(),
+        };
+        let throughput_suffix = if throughput_str.is_empty() {
+            String::new()
+        } else {
+            format!(" [{throughput_str}]")
         };
 
         println!(
@@ -192,9 +213,91 @@ impl<'a> BenchGroup<'a> {
             stats.min,
             stats.max,
             stats.count,
-            throughput_str
+            throughput_suffix
+        );
+        self.push_markdown_row(
+            bench_name,
+            &format!("{:?}", stats.mean),
+            &format!("{:?}", stats.median),
+            &format!("{:?}", stats.p95),
+            &format!("{:?}", stats.min),
+            &format!("{:?}", stats.max),
+            stats.count,
+            if throughput_str.is_empty() {
+                "-"
+            } else {
+                &throughput_str
+            },
         );
     }
+
+    #[allow(clippy::too_many_arguments)]
+    fn push_markdown_row(
+        &mut self, bench_name: &str, mean: &str, median: &str, p95: &str, min: &str, max: &str,
+        iters: usize, throughput: &str,
+    ) {
+        if report_path().is_some() {
+            self.markdown_rows.push(format!(
+                "| `{bench_name}` | {mean} | {median} | {p95} | {min} | {max} | {iters} | {throughput} |"
+            ));
+        }
+    }
+}
+
+impl Drop for BenchGroup<'_> {
+    fn drop(&mut self) {
+        if self.markdown_rows.is_empty() {
+            return;
+        }
+        let Some(path) = report_path() else {
+            return;
+        };
+        let Ok(mut state) = report_lock().lock() else {
+            return;
+        };
+        let mut file = if *state {
+            OpenOptions::new().create(true).append(true).open(path)
+        } else {
+            if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            *state = true;
+            File::create(path).and_then(|mut f| {
+                writeln!(f, "# Benchmark Results\n")?;
+                Ok(f)
+            })
+        };
+        if let Ok(ref mut f) = file {
+            let _ = writeln!(f, "## {}\n", self.name);
+            let _ = writeln!(
+                f,
+                "| Benchmark | Mean | Median | P95 | Min | Max | Iterations | Throughput |"
+            );
+            let _ = writeln!(
+                f,
+                "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |"
+            );
+            for row in &self.markdown_rows {
+                let _ = writeln!(f, "{row}");
+            }
+            let _ = writeln!(f);
+        }
+    }
+}
+
+fn report_path() -> Option<&'static PathBuf> {
+    static PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
+    PATH.get_or_init(|| {
+        std::env::var_os("RUSTICA_BENCH_REPORT")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    })
+    .as_ref()
+}
+
+fn report_lock() -> &'static Mutex<bool> {
+    static INITIALIZED: OnceLock<Mutex<bool>> = OnceLock::new();
+    INITIALIZED.get_or_init(|| Mutex::new(false))
 }
 
 /// Statistical summary of timing samples.
