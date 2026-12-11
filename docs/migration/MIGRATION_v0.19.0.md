@@ -341,7 +341,7 @@ if let Some(val) = free_val.as_pure() {
 
 Additionally, `TryProgram<H, A, E>` is marked `#[repr(transparent)]`, matching the layout of its inner node option.
 
-If cross-thread computation sharing or multi-threaded DSL AST analysis is required, use [`Free<F, A>`](../datatypes/free.md), which is backed by `Arc` and designed for concurrent inspection and multi-pass evaluation.
+If cross-thread computation sharing or multi-threaded DSL AST analysis is required, use [`Free<F, A>`](https://docs.rs/rustica/latest/rustica/datatypes/free/index.html), which is backed by `Arc` and designed for concurrent inspection and multi-pass evaluation.
 
 ### Migration Path
 

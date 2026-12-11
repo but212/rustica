@@ -2,7 +2,7 @@
 
 Non-empty ordered collection where the primary target is tried first and alternatives serve as ordered fallbacks. Statically enforces priority and fallback semantics.
 
-## Intended Usage
+## Example
 
 ```rust
 use rustica::datatypes::choice::Choice;

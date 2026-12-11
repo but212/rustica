@@ -33,7 +33,8 @@ jobs:
 
       - name: Link README into docs
         run: |
-          sed -e 's#(\./docs/#(#g' -e 's#(docs/#(#g' \
+          sed -e 's#(\(\./\)\?docs/\(traits\|datatypes\)/\([^)]*\)\.md)#(https://docs.rs/rustica/latest/rustica/\2/\3/index.html)#g' \
+            -e 's#(\./docs/#(#g' -e 's#(docs/#(#g' \
             -e 's#(\./LICENSE)#(https://github.com/but212/rustica/blob/main/LICENSE)#g' \
             -e 's#(\.github/SECURITY\.md)#(https://github.com/but212/rustica/blob/main/.github/SECURITY.md)#g' \
             README.md > docs/README.md

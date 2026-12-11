@@ -2,7 +2,7 @@
 
 Optic for borrowed inspection and immutable updates of a sum type variant.
 
-## Quick Start
+## Example
 
 ```rust
 use rustica::datatypes::prism::Prism;

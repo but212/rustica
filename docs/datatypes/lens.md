@@ -2,7 +2,7 @@
 
 Optic for borrowed viewing and immutable updates of nested structures.
 
-## Quick Start
+## Example
 
 ```rust
 use rustica::datatypes::lens::Lens;

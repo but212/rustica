@@ -2,7 +2,7 @@
 
 Accumulates errors during validation, unlike `Result` which fails fast on the first error.
 
-## Quick Start
+## Example
 
 ```rust
 use rustica::datatypes::validated::Validated;
