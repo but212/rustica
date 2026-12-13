@@ -44,18 +44,14 @@ thread_local! {
     static DROPPED: Cell<usize> = const { Cell::new(0) };
 }
 
-fn bump() {
-    ALLOCS.with(|c| c.set(c.get() + 1));
-}
-
 struct Counting;
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
-        bump();
+        ALLOCS.with(|c| c.set(c.get() + 1));
         unsafe { System.alloc(l) }
     }
     unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
-        bump();
+        ALLOCS.with(|c| c.set(c.get() + 1));
         unsafe { System.realloc(p, l, n) }
     }
     unsafe fn dealloc(&self, p: *mut u8, l: Layout) {

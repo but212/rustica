@@ -3,7 +3,7 @@ use std::rc::Rc;
 use quickcheck_macros::quickcheck;
 use rustica::datatypes::prism::Prism;
 
-use super::{Tracked, clone_count, reset_clones};
+use super::{Tracked, count_clones};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum TestStatus {
@@ -85,72 +85,56 @@ fn test_prism_set_preserves_sharing() {
 
     // Contract C-08 & Law L-06: Zero-clone set on same value
     let a1 = active.clone();
-    reset_clones();
-    let same = prism.set(a1, Tracked(42));
-    assert_eq!(
-        clone_count(),
-        0,
-        "set on unchanged value must perform 0 clones"
-    );
+    let (same, clones) = count_clones(|| prism.set(a1, Tracked(42)));
+    assert_eq!(clones, 0, "set on unchanged value must perform 0 clones");
     assert_eq!(same, TrackedEnum::Active(Tracked(42)));
 
     // Zero-clone set on variant miss
     let inact1 = inactive.clone();
-    reset_clones();
-    let miss = prism.set(inact1, Tracked(99));
+    let (miss, clones) = count_clones(|| prism.set(inact1, Tracked(99)));
     assert_eq!(
-        clone_count(),
-        0,
+        clones, 0,
         "set on non-matching variant must perform 0 clones"
     );
     assert_eq!(miss, TrackedEnum::Inactive);
 
     // Mutation on different value moves new value and does not clone source focus
     let a2 = active.clone();
-    reset_clones();
-    let updated = prism.set(a2, Tracked(7));
+    let (updated, clones) = count_clones(|| prism.set(a2, Tracked(7)));
     assert_eq!(
-        clone_count(),
-        0,
+        clones, 0,
         "set on different value moves new value and does not clone source focus"
     );
     assert_eq!(updated, TrackedEnum::Active(Tracked(7)));
 
     // set_always unconditionally reconstructs via review
     let a3 = active.clone();
-    reset_clones();
     let always = prism.set_always(a3, Tracked(42));
     assert_eq!(always, TrackedEnum::Active(Tracked(42)));
 
     // Contract C-09: Exactly 1 clone on modify identity (0 for comparison)
     let a4 = active.clone();
-    reset_clones();
-    let same_mod = prism.modify(a4, Clone::clone);
+    let (same_mod, clones) = count_clones(|| prism.modify(a4, Clone::clone));
     assert_eq!(
-        clone_count(),
-        1,
+        clones, 1,
         "modify on unchanged value must perform exactly 1 clone for f(current)"
     );
     assert_eq!(same_mod, TrackedEnum::Active(Tracked(42)));
 
     // modify on non-matching variant: 0 clones
     let inact2 = inactive;
-    reset_clones();
-    let miss_mod = prism.modify(inact2, Clone::clone);
+    let (miss_mod, clones) = count_clones(|| prism.modify(inact2, Clone::clone));
     assert_eq!(
-        clone_count(),
-        0,
+        clones, 0,
         "modify on non-matching variant must perform 0 clones"
     );
     assert_eq!(miss_mod, TrackedEnum::Inactive);
 
     // modify_always unconditionally reconstructs via review
     let a5 = active;
-    reset_clones();
-    let always_mod = prism.modify_always(a5, Clone::clone);
+    let (always_mod, clones) = count_clones(|| prism.modify_always(a5, Clone::clone));
     assert_eq!(
-        clone_count(),
-        1,
+        clones, 1,
         "modify_always performs exactly 1 clone for f(current)"
     );
     assert_eq!(always_mod, TrackedEnum::Active(Tracked(42)));
@@ -239,13 +223,9 @@ fn test_prism_composed_view() {
     let deep = p12.then(p3.clone());
 
     // 3-level view chaining extracts leaf without cloning
-    reset_clones();
-    assert_eq!(deep.preview(&target), Some(&Tracked(100)));
-    assert_eq!(
-        clone_count(),
-        0,
-        "preview across 3 levels must perform 0 clones"
-    );
+    let (previewed, clones) = count_clones(|| deep.preview(&target));
+    assert_eq!(previewed, Some(&Tracked(100)));
+    assert_eq!(clones, 0, "preview across 3 levels must perform 0 clones");
     assert_eq!(deep.to_value(&target), Some(Tracked(100)));
     assert_eq!(deep.preview(&Level1::Stop), None);
     assert_eq!(deep.preview(&Level1::Next(Level2::Stop)), None);
@@ -259,18 +239,15 @@ fn test_prism_composed_view() {
 
     // Unchanged set performs 0 clones
     let t1 = target.clone();
-    reset_clones();
-    let same = deep.set(t1, Tracked(100));
+    let (same, clones) = count_clones(|| deep.set(t1, Tracked(100)));
     assert_eq!(
-        clone_count(),
-        0,
+        clones, 0,
         "set with unchanged value across 3 levels must perform 0 clones"
     );
     assert_eq!(same, target);
 
     // Mutated set reconstructs target
     let t2 = target;
-    reset_clones();
     let mutated = deep.set(t2, Tracked(999));
     assert_eq!(
         mutated,
@@ -371,16 +348,12 @@ fn test_prism_always_variants_rebuild_payload_and_return_source_when_absent() {
 
 #[test]
 fn test_prism_is_send_and_sync() {
-    fn assert_send<T: Send>() {}
-    fn assert_sync<T: Sync>() {}
+    fn assert_send_sync<T: Send + Sync>() {}
 
     type SimplePrism =
         Prism<TestStatus, i32, fn(&TestStatus) -> Option<&i32>, fn(i32) -> TestStatus>;
 
-    fn assert_send_sync_val<T: Send + Sync>(_: &T) {}
-
-    assert_send::<SimplePrism>();
-    assert_sync::<SimplePrism>();
+    assert_send_sync::<SimplePrism>();
     // Closure-backed prism: the opaque `impl Fn` type must be Send + Sync too.
-    assert_send_sync_val(&active_prism());
+    let _: &(dyn Send + Sync) = &active_prism();
 }

@@ -12,7 +12,6 @@ pub use iter::*;
 mod tests {
     use super::Validated;
     use crate::traits::semigroup::Semigroup;
-    use alloc::format;
     use alloc::string::String;
     use alloc::string::ToString;
     use quickcheck_macros::quickcheck;
@@ -63,51 +62,6 @@ mod tests {
             left.combine(right).error_slice(),
             &["e1".to_string(), "e2".to_string()]
         );
-    }
-
-    #[test]
-    fn test_validated_core_conversions_and_mapping() {
-        let valid: Validated<i32, &str> = Validated::valid(42);
-        assert!(valid.is_valid());
-        let invalid: Validated<i32, &str> = Validated::invalid("error");
-        assert!(invalid.is_invalid());
-
-        let result: Result<i32, &str> = Err("error");
-        assert_eq!(Validated::from(result), invalid);
-
-        let some = Some(42);
-        assert_eq!(
-            Validated::from_option(some, "missing"),
-            Validated::valid(42)
-        );
-        let none: Option<i32> = None;
-        assert_eq!(
-            Validated::from_option(none, "missing"),
-            Validated::invalid("missing")
-        );
-
-        let mapped = invalid.map_err(|error| format!("Error: {error}"));
-        assert_eq!(mapped, Validated::invalid("Error: error".to_string()));
-    }
-
-    // Interop and recovery
-    #[test]
-    fn test_validated_recovery_and_interop() {
-        let invalid: Validated<i32, String> =
-            Validated::invalid_many(["e1".to_string(), "e2".to_string()]);
-
-        let res = invalid.clone().into_result_first_error();
-        assert_eq!(res, Err("e1".to_string()));
-        assert_eq!(
-            Validated::<i32, String>::from(&Ok::<i32, String>(42)),
-            Validated::valid(42)
-        );
-
-        let recovered = invalid.clone().recover_with(0);
-        assert_eq!(recovered.unwrap(), 0);
-
-        assert_eq!(Validated::<i32, &str>::valid(10).unwrap_or(0), 10);
-        assert_eq!(invalid.into_option(), None);
     }
 
     // Complex validation

@@ -14,12 +14,10 @@ impl Clone for Tracked {
     }
 }
 
-pub fn reset_clones() {
-    CLONES.with(|c| c.set(0));
-}
-
-pub fn clone_count() -> usize {
-    CLONES.with(Cell::get)
+pub fn count_clones<R>(f: impl FnOnce() -> R) -> (R, usize) {
+    let before = CLONES.with(Cell::get);
+    let r = f();
+    (r, CLONES.with(Cell::get) - before)
 }
 
 pub mod test_lens;

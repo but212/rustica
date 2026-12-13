@@ -1,7 +1,4 @@
-use alloc::format;
-use alloc::string::String;
-
-use super::{Command, Handler, TryHandler};
+use super::{Command, Handler, Program, TryHandler};
 
 pub(super) struct Add(pub(super) i32);
 impl Command for Add {
@@ -16,11 +13,6 @@ impl Command for Multiply {
 pub(super) struct Fetch;
 impl Command for Fetch {
     type Output = i32;
-}
-
-pub(super) struct Stringify;
-impl Command for Stringify {
-    type Output = String;
 }
 
 pub(super) struct CalcInterpreter {
@@ -45,10 +37,20 @@ impl Handler<Fetch> for CalcInterpreter {
     }
 }
 
-impl Handler<Stringify> for CalcInterpreter {
-    fn handle(&mut self, _cmd: Stringify) -> String {
-        format!("Result: {}", self.current)
+pub(super) fn left_then_chain(depth: usize) -> Program<CalcInterpreter, ()> {
+    let mut p: Program<CalcInterpreter, ()> = Program::pure(());
+    for _ in 0..depth {
+        p = p.then(Add(1).suspend());
     }
+    p
+}
+
+pub(super) fn right_then_chain(depth: usize) -> Program<CalcInterpreter, ()> {
+    let mut p: Program<CalcInterpreter, ()> = Program::pure(());
+    for _ in 0..depth {
+        p = Add(1).suspend().then(p);
+    }
+    p
 }
 
 pub(super) struct FallibleCalc {

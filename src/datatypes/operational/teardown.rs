@@ -77,20 +77,12 @@ mod tests {
 
     #[test]
     fn test_deep_chain_drop_stack_safety() {
-        let mut p: Program<CalcInterpreter, ()> = Program::pure(());
-        for _ in 0..50_000 {
-            p = p.then(Add(1).suspend());
-        }
-        drop(p);
+        drop(left_then_chain(50_000));
     }
 
     #[test]
     fn test_deep_right_associated_chain_drop_stack_safety() {
-        let mut p: Program<CalcInterpreter, ()> = Program::pure(());
-        for _ in 0..50_000 {
-            p = Add(1).suspend().then(p);
-        }
-        drop(p);
+        drop(right_then_chain(50_000));
     }
 
     #[test]

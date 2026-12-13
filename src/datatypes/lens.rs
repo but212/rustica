@@ -186,18 +186,10 @@ mod unit_tests {
         address: Rc<Address>,
     }
 
-    fn street_lens() -> Lens<
-        Address,
-        String,
-        impl Fn(&Address) -> &String + Clone,
-        impl Fn(Address, String) -> Address + Clone,
-    > {
-        Lens::new(|a: &Address| &a.street, |a, street| Address { street, ..a })
-    }
-
     #[test]
     fn debug_output_names_the_type_without_requiring_closure_debug() {
-        assert_eq!(alloc::format!("{:?}", street_lens()), "Lens { .. }");
+        let lens = Lens::new(|a: &Address| &a.street, |a, street| Address { street, ..a });
+        assert_eq!(alloc::format!("{:?}", lens), "Lens { .. }");
     }
 
     #[test]
@@ -294,7 +286,10 @@ mod unit_tests {
                 ..p
             },
         );
-        let composed = address_val_lens.then(street_lens());
+        let composed = address_val_lens.then(Lens::new(
+            |a: &Address| &a.street,
+            |a, street| Address { street, ..a },
+        ));
         assert_eq!(composed.view(&person), "123 Main St");
         assert_eq!(composed.to_value(&person), "123 Main St");
     }

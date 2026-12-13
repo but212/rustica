@@ -158,22 +158,38 @@ mod tests {
     use crate::datatypes::free::fixtures::*;
     use quickcheck_macros::quickcheck;
 
+    fn run_with_counter<R: Send + Sync + Clone + 'static>(
+        p: &Free<TestCmd, R>, init: i32,
+    ) -> (R, i32) {
+        let mut counter = init;
+        let res = p.run(|cmd| match cmd {
+            TestCmd::Increment(n) => {
+                counter += n;
+                any_value(())
+            },
+            TestCmd::Fetch => any_value(counter),
+        });
+        (res, counter)
+    }
+
+    fn run_fetch_seq<R: Send + Sync + Clone + 'static>(p: &Free<TestCmd, R>) -> R {
+        let mut calls = 0;
+        p.run(|cmd| match cmd {
+            TestCmd::Fetch => {
+                calls += 1;
+                any_value(calls)
+            },
+            TestCmd::Increment(_) => any_value(()),
+        })
+    }
+
     #[test]
     fn test_suspend_and_run() {
         let program = Free::<TestCmd, ()>::suspend(TestCmd::Increment(10))
             .and_then(|()| Free::<TestCmd, ()>::suspend(TestCmd::Increment(25)))
             .and_then(|()| Free::<TestCmd, i32>::suspend(TestCmd::Fetch));
 
-        let mut counter = 0;
-        let final_value: i32 = program.run(|cmd| match cmd {
-            TestCmd::Increment(n) => {
-                counter += n;
-                Arc::new(()) as AnyValue
-            },
-            TestCmd::Fetch => Arc::new(counter) as AnyValue,
-        });
-
-        assert_eq!(final_value, 35);
+        assert_eq!(run_with_counter(&program, 0).0, 35);
     }
 
     #[test]
@@ -252,18 +268,6 @@ mod tests {
     // without an assertion message, so the test name is the only thing identifying the chain.
     const DEEP: usize = 25_000;
 
-    fn unit_increments(p: &Free<TestCmd, ()>) -> i32 {
-        let mut count = 0;
-        p.run(|cmd| match cmd {
-            TestCmd::Increment(n) => {
-                count += n;
-                any_value(())
-            },
-            TestCmd::Fetch => any_value(count),
-        });
-        count
-    }
-
     fn fetch_result(p: &Free<TestCmd, i32>) -> i32 {
         p.run(|cmd| match cmd {
             TestCmd::Fetch => any_value(1_i32),
@@ -273,12 +277,16 @@ mod tests {
 
     #[test]
     fn test_deep_left_nested_then_from_pure_run() {
-        assert_eq!(unit_increments(&pure_then_chain(DEEP)), 25_000);
+        let mut p: Free<TestCmd, ()> = Free::pure(());
+        for _ in 0..DEEP {
+            p = p.then(Free::suspend(TestCmd::Increment(1)));
+        }
+        assert_eq!(run_with_counter(&p, 0).1, 25_000);
     }
 
     #[test]
     fn test_deep_then_run() {
-        assert_eq!(unit_increments(&then_chain(DEEP)), 25_001);
+        assert_eq!(run_with_counter(&then_chain(DEEP), 0).1, 25_001);
     }
 
     #[test]
@@ -288,7 +296,11 @@ mod tests {
 
     #[test]
     fn test_deep_left_nested_zip_with_run() {
-        assert_eq!(fetch_result(&left_zip_chain(DEEP)), 25_000);
+        let mut acc: Free<TestCmd, i32> = Free::pure(0);
+        for _ in 0..DEEP {
+            acc = acc.zip_with(Free::<TestCmd, i32>::suspend(TestCmd::Fetch), |a, b| a + b);
+        }
+        assert_eq!(fetch_result(&acc), 25_000);
     }
 
     #[test]
@@ -307,51 +319,15 @@ mod tests {
             .then(Free::<TestCmd, ()>::suspend(TestCmd::Increment(20)))
             .then(Free::<TestCmd, i32>::suspend(TestCmd::Fetch));
 
-        // Run 1
-        let mut c1 = 0;
-        let r1: i32 = program.run(|cmd| match cmd {
-            TestCmd::Increment(n) => {
-                c1 += n;
-                Arc::new(()) as AnyValue
-            },
-            TestCmd::Fetch => Arc::new(c1) as AnyValue,
-        });
-        assert_eq!(r1, 30);
-
-        // Run 2: same AST with different initial state
-        let mut c2 = 100;
-        let r2: i32 = program.run(|cmd| match cmd {
-            TestCmd::Increment(n) => {
-                c2 += n;
-                Arc::new(()) as AnyValue
-            },
-            TestCmd::Fetch => Arc::new(c2) as AnyValue,
-        });
-        assert_eq!(r2, 130);
+        assert_eq!(run_with_counter(&program, 0).0, 30);
+        assert_eq!(run_with_counter(&program, 100).0, 130);
 
         // Branch: clone AST and extend along two paths
         let branch_a = program.and_then(|total: i32| Free::pure(total * 2));
         let branch_b = program.and_then(|total: i32| Free::pure(total + 1000));
 
-        let mut c_a = 0;
-        let res_a: i32 = branch_a.run(|cmd| match cmd {
-            TestCmd::Increment(n) => {
-                c_a += n;
-                Arc::new(()) as AnyValue
-            },
-            TestCmd::Fetch => Arc::new(c_a) as AnyValue,
-        });
-        assert_eq!(res_a, 60); // 30 * 2
-
-        let mut c_b = 0;
-        let res_b: i32 = branch_b.run(|cmd| match cmd {
-            TestCmd::Increment(n) => {
-                c_b += n;
-                Arc::new(()) as AnyValue
-            },
-            TestCmd::Fetch => Arc::new(c_b) as AnyValue,
-        });
-        assert_eq!(res_b, 1030); // 30 + 1000
+        assert_eq!(run_with_counter(&branch_a, 0).0, 60); // 30 * 2
+        assert_eq!(run_with_counter(&branch_b, 0).0, 1030); // 30 + 1000
     }
 
     #[test]
@@ -393,7 +369,6 @@ mod tests {
 
     #[test]
     fn test_then_semantic_equivalence() {
-        use core::sync::atomic::{AtomicI32, Ordering};
         let p_then = Free::<TestCmd, ()>::suspend(TestCmd::Increment(5))
             .then(Free::<TestCmd, ()>::suspend(TestCmd::Increment(10)))
             .then(Free::<TestCmd, i32>::suspend(TestCmd::Fetch));
@@ -402,32 +377,8 @@ mod tests {
             .and_then(|()| Free::<TestCmd, ()>::suspend(TestCmd::Increment(10)))
             .and_then(|()| Free::<TestCmd, i32>::suspend(TestCmd::Fetch));
 
-        let state_then = Arc::new(AtomicI32::new(0));
-        let s_t = Arc::clone(&state_then);
-        let res_then: i32 = p_then.run(|cmd| match cmd {
-            TestCmd::Increment(n) => {
-                s_t.fetch_add(n, Ordering::SeqCst);
-                any_value(())
-            },
-            TestCmd::Fetch => any_value(s_t.load(Ordering::SeqCst)),
-        });
-
-        let state_bind = Arc::new(AtomicI32::new(0));
-        let s_b = Arc::clone(&state_bind);
-        let res_bind: i32 = p_bind.run(|cmd| match cmd {
-            TestCmd::Increment(n) => {
-                s_b.fetch_add(n, Ordering::SeqCst);
-                any_value(())
-            },
-            TestCmd::Fetch => any_value(s_b.load(Ordering::SeqCst)),
-        });
-
-        assert_eq!(res_then, 15);
-        assert_eq!(res_bind, 15);
-        assert_eq!(
-            state_then.load(Ordering::SeqCst),
-            state_bind.load(Ordering::SeqCst)
-        );
+        assert_eq!(run_with_counter(&p_then, 0), (15, 15));
+        assert_eq!(run_with_counter(&p_bind, 0), (15, 15));
     }
 
     #[test]
@@ -435,15 +386,7 @@ mod tests {
         let prog = Free::<TestCmd, i32>::suspend(TestCmd::Fetch)
             .zip_with(Free::<TestCmd, i32>::suspend(TestCmd::Fetch), |a, b| (a, b));
 
-        let mut calls = 0;
-        let pair = prog.run(|cmd| match cmd {
-            TestCmd::Fetch => {
-                calls += 1;
-                any_value(calls)
-            },
-            TestCmd::Increment(_) => any_value(()),
-        });
-        assert_eq!(pair, (1, 2));
+        assert_eq!(run_fetch_seq(&prog), (1, 2));
     }
 
     #[test]
@@ -477,26 +420,8 @@ mod tests {
             });
         let prog_clone = prog.clone();
 
-        let mut c1 = 0;
-        let r1: i32 = prog.run(|cmd| match cmd {
-            TestCmd::Fetch => {
-                c1 += 1;
-                any_value(c1)
-            },
-            TestCmd::Increment(_) => any_value(()),
-        });
-
-        let mut c2 = 0;
-        let r2: i32 = prog_clone.run(|cmd| match cmd {
-            TestCmd::Fetch => {
-                c2 += 1;
-                any_value(c2)
-            },
-            TestCmd::Increment(_) => any_value(()),
-        });
-
-        assert_eq!(r1, 12);
-        assert_eq!(r2, 12);
+        assert_eq!(run_fetch_seq(&prog), 12);
+        assert_eq!(run_fetch_seq(&prog_clone), 12);
     }
 
     #[quickcheck]
@@ -615,15 +540,7 @@ mod tests {
             .and_then(|sum| Free::pure(sum * 2));
 
         for _ in 0..1_000 {
-            let mut state = 0;
-            let res: i32 = prog.run(|cmd| match cmd {
-                TestCmd::Increment(n) => {
-                    state += n;
-                    Arc::new(()) as AnyValue
-                },
-                TestCmd::Fetch => Arc::new(state) as AnyValue,
-            });
-            assert_eq!(res, (2 + 3 + 10) * 2);
+            assert_eq!(run_with_counter(&prog, 0).0, (2 + 3 + 10) * 2);
         }
     }
 

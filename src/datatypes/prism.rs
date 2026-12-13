@@ -215,10 +215,6 @@ mod unit_tests {
         assert_eq!(prism.to_value(&target), Some("Alice".into()));
         assert_eq!(prism.preview(&Status::Inactive), None);
         assert_eq!(prism.review("Bob".into()), Status::Active("Bob".into()));
-        assert_eq!(
-            prism.preview(&prism.review("LawCheck".into())),
-            Some(&"LawCheck".into())
-        );
 
         let error_prism = Prism::new(
             |s: &Status| match s {

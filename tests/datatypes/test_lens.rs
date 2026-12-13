@@ -10,15 +10,17 @@ struct TestPerson {
     age: u32,
 }
 
-fn name_lens() -> Lens<
-    TestPerson,
-    String,
-    impl Fn(&TestPerson) -> &String + Clone,
-    impl Fn(TestPerson, String) -> TestPerson + Clone,
-> {
-    Lens::new(|p: &TestPerson| &p.name, |p, name| TestPerson { name, ..p })
+// Law 1: GetSet Law (l.set(s.clone(), l.to_value(&s)) == s)
+#[quickcheck]
+fn test_lens_get_set_law(name: String, age: u32) -> bool {
+    let person = TestPerson { name, age };
+    let name_l = Lens::new(|p: &TestPerson| &p.name, |p, name| TestPerson { name, ..p });
+    let age_l = age_lens();
+    name_l.set(person.clone(), name_l.to_value(&person)) == person
+        && age_l.set(person.clone(), age_l.to_value(&person)) == person
 }
 
+// Law 2: SetGet Law (*l.view(&l.set(s, v)) == v)
 fn age_lens() -> Lens<
     TestPerson,
     u32,
@@ -28,16 +30,6 @@ fn age_lens() -> Lens<
     Lens::new(|p: &TestPerson| &p.age, |p, age| TestPerson { age, ..p })
 }
 
-// Law 1: GetSet Law (l.set(s.clone(), l.to_value(&s)) == s)
-#[quickcheck]
-fn test_lens_get_set_law(name: String, age: u32) -> bool {
-    let person = TestPerson { name, age };
-    let (name_l, age_l) = (name_lens(), age_lens());
-    name_l.set(person.clone(), name_l.to_value(&person)) == person
-        && age_l.set(person.clone(), age_l.to_value(&person)) == person
-}
-
-// Law 2: SetGet Law (*l.view(&l.set(s, v)) == v)
 #[quickcheck]
 fn test_lens_set_get_law(name: String, init_age: u32, age: u32) -> bool {
     let lens = age_lens();
@@ -97,7 +89,7 @@ fn test_modify_supports_non_clone_partial_eq_focus() {
 
 #[test]
 fn test_modify_applies_transform_once() {
-    let lens = name_lens();
+    let lens = Lens::new(|p: &TestPerson| &p.name, |p, name| TestPerson { name, ..p });
     let transform_count = Cell::new(0);
     let person = TestPerson {
         name: "Alice".into(),
@@ -113,7 +105,7 @@ fn test_modify_applies_transform_once() {
     assert_eq!(transform_count.get(), 1);
 }
 
-use super::{Tracked, clone_count, reset_clones};
+use super::{Tracked, count_clones};
 
 #[derive(Clone, PartialEq, Debug)]
 struct TrackedContainer {
@@ -139,22 +131,15 @@ fn test_lens_set_preserves_sharing() {
 
     // Contract C-03: Zero-clone set on same value
     let c = container.clone();
-    reset_clones();
-    let same = lens.set(c, Tracked(42));
-    assert_eq!(
-        clone_count(),
-        0,
-        "set on unchanged value must perform 0 clones"
-    );
+    let (same, clones) = count_clones(|| lens.set(c, Tracked(42)));
+    assert_eq!(clones, 0, "set on unchanged value must perform 0 clones");
     assert_eq!(same.item, Tracked(42));
 
     // Contract C-04: Exactly 1 clone on modify identity (0 for comparison)
     let c2 = container.clone();
-    reset_clones();
-    let same_mod = lens.modify(c2, Clone::clone);
+    let (same_mod, clones) = count_clones(|| lens.modify(c2, Clone::clone));
     assert_eq!(
-        clone_count(),
-        1,
+        clones, 1,
         "modify on unchanged value must perform exactly 1 clone for f(current)"
     );
     assert_eq!(same_mod.item, Tracked(42));
@@ -232,11 +217,9 @@ fn test_lens_composed_view() {
 
     // 3-level set same value performs 0 clones
     let c = company;
-    reset_clones();
-    let same = company_code_lens.set(c, Tracked(10001));
+    let (same, clones) = count_clones(|| company_code_lens.set(c, Tracked(10001)));
     assert_eq!(
-        clone_count(),
-        0,
+        clones, 0,
         "3-level set on unchanged value must perform 0 clones"
     );
     assert_eq!(*company_code_lens.view(&same), Tracked(10001));

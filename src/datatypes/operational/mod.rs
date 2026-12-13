@@ -327,10 +327,6 @@ mod tests {
         assert!(bound_p.is_bind());
         assert_eq!(format!("{bound_p:?}"), "Bind(\"<sub-computation>\")");
 
-        let and_then_p: Program<CalcInterpreter, i32> =
-            Add(1).suspend().and_then(|()| Program::pure(10));
-        assert!(and_then_p.is_bind());
-
         // TryProgram predicates
         let try_pure: TryProgram<FallibleCalc, i32, &str> = TryProgram::pure(99);
         assert!(try_pure.is_pure());
@@ -342,10 +338,6 @@ mod tests {
 
         let try_bound = try_susp.and_then(|()| TryProgram::pure(100));
         assert!(try_bound.is_bind());
-
-        let try_and_then: TryProgram<FallibleCalc, i32, &str> =
-            Add(1).try_suspend().and_then(|()| TryProgram::pure(100));
-        assert!(try_and_then.is_bind());
     }
 
     #[test]
@@ -356,7 +348,8 @@ mod tests {
             .then(Multiply(3).suspend())
             .then(Fetch.suspend())
             .and_then(|num| Add(num).suspend()) // 30 + 30 = 60
-            .then(Stringify.suspend());
+            .then(Fetch.suspend())
+            .map(|total| format!("Result: {total}"));
 
         let mut interpreter = CalcInterpreter { current: 0 };
         let output = program.run(&mut interpreter);

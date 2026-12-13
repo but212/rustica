@@ -7,19 +7,18 @@ fn check_semigroup_associativity<T: Semigroup + PartialEq + Clone>(a: T, b: T, c
     a.clone().combine(b.clone()).combine(c.clone()) == a.combine(b.combine(c))
 }
 
-fn check_monoid_laws<T: Monoid + PartialEq + Clone>(a: T, b: T, c: T) -> bool {
-    let identity = T::empty().combine(a.clone()) == a && a.clone().combine(T::empty()) == a;
-    identity && check_semigroup_associativity(a, b, c)
-}
-
 #[quickcheck]
 fn string_monoid_laws(a: String, b: String, c: String) -> bool {
-    check_monoid_laws(a, b, c)
+    String::empty().combine(a.clone()) == a
+        && a.clone().combine(String::empty()) == a
+        && check_semigroup_associativity(a, b, c)
 }
 
 #[quickcheck]
 fn vec_monoid_laws(a: Vec<i32>, b: Vec<i32>, c: Vec<i32>) -> bool {
-    check_monoid_laws(a, b, c)
+    Vec::empty().combine(a.clone()) == a
+        && a.clone().combine(Vec::empty()) == a
+        && check_semigroup_associativity(a, b, c)
 }
 
 #[quickcheck]

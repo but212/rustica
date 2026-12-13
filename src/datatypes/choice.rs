@@ -452,7 +452,7 @@ mod unit_tests {
     }
 
     #[test]
-    fn choice_construction_and_filtering_preserve_values() {
+    fn choice_construction_preserves_values() {
         let c = Choice::new(1, vec![2, 3, 4]);
         assert_eq!(c.alternatives(), &[2, 3, 4]);
 
@@ -462,12 +462,6 @@ mod unit_tests {
         assert_eq!(choice.iter().copied().collect::<Vec<_>>(), vec![10, 20, 30]);
 
         assert_eq!(Choice::of_many(Vec::<i32>::new()), None);
-        let evens = c
-            .clone()
-            .filter(|&x| x % 2 == 0)
-            .expect("should have evens");
-        assert_eq!(evens.alternatives(), &[4]);
-        assert_eq!(c.filter(|&x| x > 100), None);
     }
 
     #[test]

@@ -323,6 +323,7 @@ mod tests {
 
         let recovered = invalid.clone().recover_with(0);
         assert_eq!(recovered.unwrap(), 0);
+        assert_eq!(Validated::<i32, &str>::valid(10).unwrap_or(0), 10);
 
         let batch_recovery = invalid.recover_all_at_once(|errs: NonEmptyErrors<String>| {
             if errs.len() == 2 {

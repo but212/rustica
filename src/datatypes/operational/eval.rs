@@ -79,7 +79,7 @@ mod tests {
 
     use super::*;
     use crate::datatypes::operational::fixtures::*;
-    use crate::datatypes::operational::{Command, Program, TryHandler};
+    use crate::datatypes::operational::{Command, TryHandler};
 
     #[test]
     fn test_then_and_bind_evaluation_order() {
@@ -111,11 +111,7 @@ mod tests {
     #[test]
     fn test_stack_safety_deep_chains() {
         // Unwinds 25,000 left-associated binds iteratively
-        let mut p: Program<CalcInterpreter, ()> = Program::pure(());
-        for _ in 0..25_000 {
-            p = p.then(Add(1).suspend());
-        }
-
+        let p = left_then_chain(25_000);
         let mut interp = CalcInterpreter { current: 0 };
         p.run(&mut interp);
         assert_eq!(interp.current, 25_000);
@@ -123,11 +119,7 @@ mod tests {
 
     #[test]
     fn test_deep_right_associated_chain_run_stack_safety() {
-        let mut p: Program<CalcInterpreter, ()> = Program::pure(());
-        for _ in 0..25_000 {
-            p = Add(1).suspend().then(p);
-        }
-
+        let p = right_then_chain(25_000);
         let mut interp = CalcInterpreter { current: 0 };
         p.run(&mut interp);
         assert_eq!(interp.current, 25_000);

@@ -116,14 +116,35 @@ mod tests {
     use crate::datatypes::free::fixtures::*;
 
     #[test]
-    fn test_debug_format() {
+    fn test_debug_format_contracts() {
         let pure_val: Free<TestCmd, i32> = Free::pure(99);
         assert_eq!(format!("{pure_val:?}"), "Pure(99)");
 
-        let bound: Free<TestCmd, ()> = Free::suspend(TestCmd::Increment(1));
+        let first: Free<TestCmd, ()> = Free::suspend(TestCmd::Increment(1));
         assert_eq!(
-            format!("{bound:?}"),
+            format!("{first:?}"),
             "Suspend(Increment(1), \"<continuation>\")"
+        );
+
+        let bind: Free<TestCmd, ()> = first.and_then(|()| Free::suspend(TestCmd::Increment(2)));
+        assert_eq!(
+            format!("{bind:?}"),
+            "Bind(Suspend(Increment(1), \"<continuation>\"), \"<continuation>\")"
+        );
+
+        let then: Free<TestCmd, ()> = first.then(Free::suspend(TestCmd::Increment(2)));
+        assert_eq!(
+            format!("{then:?}"),
+            "Then(Suspend(Increment(1), \"<continuation>\"), Suspend(Increment(2), \"<continuation>\"))"
+        );
+
+        let zipped: Free<TestCmd, i32> = Free::<TestCmd, i32>::suspend(TestCmd::Fetch).zip_with(
+            Free::<TestCmd, i32>::suspend(TestCmd::Increment(2)),
+            |a, b| a + b,
+        );
+        assert_eq!(
+            format!("{zipped:?}"),
+            "Zip(Suspend(Fetch, \"<continuation>\"), Suspend(Increment(2), \"<continuation>\"), \"<combiner>\")"
         );
     }
 
@@ -143,72 +164,51 @@ mod tests {
     }
 
     #[test]
-    fn test_debug_short_spines_render_nested() {
-        let first: Free<TestCmd, ()> = Free::suspend(TestCmd::Increment(1));
+    fn test_deep_ast_debug_bounded() {
+        let mixed = {
+            let mut p: Free<TestCmd, ()> = Free::suspend(TestCmd::Increment(1));
+            for i in 0..50_000 {
+                p = if i % 2 == 0 {
+                    p.then(Free::suspend(TestCmd::Increment(1)))
+                } else {
+                    p.and_then(|()| Free::suspend(TestCmd::Increment(1)))
+                };
+            }
+            p
+        };
+        let zigzag = {
+            let x: Free<TestCmd, ()> = Free::suspend(TestCmd::Increment(1));
+            let y: Free<TestCmd, ()> = Free::suspend(TestCmd::Increment(2));
+            let mut p: Free<TestCmd, ()> = Free::suspend(TestCmd::Increment(0));
+            for _ in 0..25_000 {
+                p = x.clone().then(p).then(y.clone());
+            }
+            p
+        };
 
-        let bind: Free<TestCmd, ()> = first.and_then(|()| Free::suspend(TestCmd::Increment(2)));
-        assert_eq!(
-            format!("{bind:?}"),
-            "Bind(Suspend(Increment(1), \"<continuation>\"), \"<continuation>\")"
-        );
-
-        let then: Free<TestCmd, ()> = first.then(Free::suspend(TestCmd::Increment(2)));
-        assert_eq!(
-            format!("{then:?}"),
-            "Then(Suspend(Increment(1), \"<continuation>\"), Suspend(Increment(2), \"<continuation>\"))"
-        );
-    }
-
-    #[test]
-    fn test_deep_then_debug() {
-        let p = then_chain(50_000);
-        let debug_str = format!("{p:?}");
-        assert!(debug_str.contains("Then(depth: 50000)"));
-    }
-
-    #[test]
-    fn test_mixed_bind_then_debug() {
-        let mut p: Free<TestCmd, ()> = Free::suspend(TestCmd::Increment(1));
-        for i in 0..50_000 {
-            p = if i % 2 == 0 {
-                p.then(Free::suspend(TestCmd::Increment(1)))
-            } else {
-                p.and_then(|()| Free::suspend(TestCmd::Increment(1)))
-            };
+        let cases = [
+            (
+                "left_then",
+                format!("{:?}", then_chain(50_000)),
+                Some("Then(depth: 50000)"),
+            ),
+            ("mixed_bind_then", format!("{mixed:?}"), None),
+            (
+                "right_zip",
+                format!("{:?}", right_zip_chain(50_000)),
+                Some("Zip(..)"),
+            ),
+            ("zigzag_then", format!("{zigzag:?}"), None),
+        ];
+        for (label, debug_str, expected_substr) in cases {
+            assert_ne!(debug_str, "", "{label} debug output must be non-empty");
+            if let Some(substr) = expected_substr {
+                assert!(
+                    debug_str.contains(substr),
+                    "{label}: expected {substr:?} in {debug_str:?}"
+                );
+            }
         }
-        let debug_str = format!("{p:?}");
-        assert_ne!(debug_str, "");
-    }
-
-    #[test]
-    fn test_zip_debug_format() {
-        let zipped: Free<TestCmd, i32> = Free::<TestCmd, i32>::suspend(TestCmd::Fetch).zip_with(
-            Free::<TestCmd, i32>::suspend(TestCmd::Increment(2)),
-            |a, b| a + b,
-        );
-        assert_eq!(
-            format!("{zipped:?}"),
-            "Zip(Suspend(Fetch, \"<continuation>\"), Suspend(Increment(2), \"<continuation>\"), \"<combiner>\")"
-        );
-    }
-
-    #[test]
-    fn test_deep_right_nested_zip_debug_bounded() {
-        let acc = right_zip_chain(50_000);
-        let debug_str = format!("{acc:?}");
-        assert!(debug_str.contains("Zip(..)"));
-    }
-
-    #[test]
-    fn test_zigzag_then_debug() {
-        let x: Free<TestCmd, ()> = Free::suspend(TestCmd::Increment(1));
-        let y: Free<TestCmd, ()> = Free::suspend(TestCmd::Increment(2));
-        let mut p: Free<TestCmd, ()> = Free::suspend(TestCmd::Increment(0));
-        for _ in 0..25_000 {
-            p = x.clone().then(p).then(y.clone());
-        }
-        let debug_str = format!("{p:?}");
-        assert_ne!(debug_str, "");
     }
 
     #[test]
@@ -233,7 +233,12 @@ mod tests {
         assert!(!right_then_s.contains("depth:"));
         assert!(right_then_s.contains("Then(..)"));
 
-        let zip_s = format!("{:?}", left_zip_chain(MAX_SPINE_DEPTH));
+        let mut left_zip: Free<TestCmd, i32> = Free::pure(0);
+        for _ in 0..MAX_SPINE_DEPTH {
+            left_zip =
+                left_zip.zip_with(Free::<TestCmd, i32>::suspend(TestCmd::Fetch), |a, b| a + b);
+        }
+        let zip_s = format!("{left_zip:?}");
         assert!(zip_s.contains("Zip(..)"));
     }
 }
