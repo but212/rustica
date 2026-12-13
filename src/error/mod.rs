@@ -78,9 +78,14 @@ impl<E> ContextError<E> {
         I: IntoIterator<Item = C>,
         C: IntoErrorContext,
     {
-        let iter = contexts.into_iter();
+        let mut iter = contexts.into_iter();
+        let Some(first) = iter.next() else {
+            return self;
+        };
         let (lower, _) = iter.size_hint();
-        let mut new_contexts = Vec::with_capacity(lower + self.context.len());
+        let mut new_contexts =
+            Vec::with_capacity(lower.saturating_add(1).saturating_add(self.context.len()));
+        new_contexts.push(first.into_error_context());
         new_contexts.extend(iter.map(IntoErrorContext::into_error_context));
         new_contexts.reverse();
         new_contexts.append(&mut self.context);
@@ -330,6 +335,7 @@ mod tests {
         let owned = String::from("by ref");
         let multi = ContextError::new("core")
             .with_contexts(["step 1", "step 2"])
+            .with_contexts(core::iter::empty::<&str>())
             .with_context(&owned);
         assert_eq!(multi.contexts(), ["by ref", "step 2", "step 1"].as_slice());
 

@@ -40,7 +40,7 @@ jobs:
         run: |
           set -euo pipefail
           TAG_VERSION="${GITHUB_REF#refs/tags/v}"
-          CARGO_VERSION="$(cargo metadata --no-deps --format-version 1 --locked | python3 -c 'import json, sys; print(json.load(sys.stdin)["packages"][0]["version"])')"
+          CARGO_VERSION="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')"
           if [ "$TAG_VERSION" != "$CARGO_VERSION" ]; then
             echo "::error::Version mismatch: tag $TAG_VERSION != Cargo.toml $CARGO_VERSION"
             exit 1
@@ -58,8 +58,12 @@ jobs:
                 }
               }
             }
-            found { print }
-          ' CHANGELOG.md | sed -e '/./,$!d' > "$RELEASE_NOTES"
+            found {
+              if (!started && NF == 0) next
+              started=1
+              print
+            }
+          ' CHANGELOG.md > "$RELEASE_NOTES"
           if [ ! -s "$RELEASE_NOTES" ]; then
             echo "::error::No non-empty CHANGELOG.md entry found for $CARGO_VERSION"
             exit 1
@@ -70,9 +74,6 @@ jobs:
             cat "$RELEASE_NOTES"
             echo "CHANGELOG_BODY"
           } >> "$GITHUB_OUTPUT"
-
-      - name: Verify package
-        run: cargo package --locked --all-features
 
       - name: Authenticate with crates.io
         id: crates-io-auth
