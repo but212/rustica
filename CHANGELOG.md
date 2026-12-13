@@ -1,6 +1,6 @@
 # CHANGELOG
 
-## [Unreleased]
+## [0.22.1]
 
 ### Added
 
