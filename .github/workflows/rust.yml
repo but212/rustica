@@ -12,6 +12,7 @@ on:
 env:
   CARGO_TERM_COLOR: always
   NIGHTLY_TOOLCHAIN: nightly-2026-08-20
+  RUSTFLAGS: "-D warnings"
 
 permissions:
   contents: read
@@ -28,8 +29,6 @@ jobs:
     env:
       RUSTFLAGS: "-D warnings -A deprecated"
       CARGO_INCREMENTAL: 0
-    permissions:
-      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -63,8 +62,6 @@ jobs:
     name: Test on ${{ matrix.os }} (${{ matrix.features }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
-    env:
-      RUSTFLAGS: "-D warnings"
     strategy:
       fail-fast: false
       matrix:
@@ -95,20 +92,16 @@ jobs:
             cargo test --locked --verbose
           fi
 
-      - name: Run form_validation Example
+      - name: Run examples
         if: matrix.features == '--all-features'
-        run: cargo run --example form_validation --locked --all-features
-
-      - name: Run dsl_interpretation Example
-        if: matrix.features == '--all-features'
-        run: cargo run --example dsl_interpretation --locked --all-features
+        run: |
+          cargo run --example form_validation --locked --all-features
+          cargo run --example dsl_interpretation --locked --all-features
 
   msrv:
     name: Test declared MSRV
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    env:
-      RUSTFLAGS: "-D warnings"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -127,9 +120,7 @@ jobs:
           toolchain: ${{ steps.msrv.outputs.version }}
 
       - name: Check all features on MSRV
-        run: |
-          cargo check --all-features --locked --verbose
-          cargo test --all-features --locked --verbose
+        run: cargo test --all-features --locked --verbose
 
   nightly:
     name: Test nightly and unused dependencies
@@ -137,8 +128,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     continue-on-error: true
-    env:
-      RUSTFLAGS: "-D warnings"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -164,8 +153,6 @@ jobs:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    env:
-      RUSTFLAGS: "-D warnings"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -177,23 +164,14 @@ jobs:
           components: miri
           cache-targets: "false"
 
-      - name: Initialize Miri sysroot
-        env:
-          TOOLCHAIN: ${{ env.NIGHTLY_TOOLCHAIN }}
-        run: cargo "+$TOOLCHAIN" miri setup
-
       - name: Run targeted Miri tests
-        env:
-          TOOLCHAIN: ${{ env.NIGHTLY_TOOLCHAIN }}
-        run: cargo "+$TOOLCHAIN" miri test --lib --locked miri_ownership_and_drop
+        run: cargo "+$NIGHTLY_TOOLCHAIN" miri test --lib --locked miri_ownership_and_drop
 
   mutants:
     name: Mutation testing
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    env:
-      RUSTFLAGS: "-D warnings"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

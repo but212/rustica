@@ -45,7 +45,7 @@ impl<F, A> Free<F, A> {
             Node::Suspend(cmd, cont) => return eval_suspend(cmd.clone(), cont, &mut interp),
             Node::Then(left, right) => {
                 stack.push(Frame::ThenNext(Arc::clone(right)));
-                Arc::unwrap_or_clone(Arc::clone(left)).take_node()
+                (**left).clone().take_node()
             },
             Node::Bind(..) | Node::Zip(..) => self.to_any().take_node(),
         };
