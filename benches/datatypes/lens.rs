@@ -71,30 +71,40 @@ pub fn lens_benchmarks() {
     });
 
     // Timing: set operations
-    group.bench_fn("set_same_value", || {
-        black_box(name_lens.set(black_box(person.clone()), "Alice".to_string()));
-    });
+    group.bench_batched(
+        "set_same_value",
+        || (person.clone(), "Alice".to_string()),
+        |(p, val)| name_lens.set(p, val),
+    );
 
-    group.bench_fn("set_always_same_value", || {
-        black_box(name_lens.set_always(black_box(person.clone()), "Alice".to_string()));
-    });
+    group.bench_batched(
+        "set_always_same_value",
+        || (person.clone(), "Alice".to_string()),
+        |(p, val)| name_lens.set_always(p, val),
+    );
 
-    group.bench_fn("set_different_value", || {
-        black_box(name_lens.set(black_box(person.clone()), "Bob".to_string()));
-    });
+    group.bench_batched(
+        "set_different_value",
+        || (person.clone(), "Bob".to_string()),
+        |(p, val)| name_lens.set(p, val),
+    );
 
     // Timing: 3-level composition
     group.bench_fn("composed_3level_view", || {
         black_box(code_lens.view(black_box(&company)));
     });
 
-    group.bench_fn("composed_3level_set_same_value", || {
-        black_box(code_lens.set(black_box(company.clone()), 10001));
-    });
+    group.bench_batched(
+        "composed_3level_set_same_value",
+        || company.clone(),
+        |c| code_lens.set(c, 10001),
+    );
 
-    group.bench_fn("composed_3level_set_different_value", || {
-        black_box(code_lens.set(black_box(company.clone()), 90210));
-    });
+    group.bench_batched(
+        "composed_3level_set_different_value",
+        || company.clone(),
+        |c| code_lens.set(c, 90210),
+    );
 
     // Memory
     group.bench_memory(

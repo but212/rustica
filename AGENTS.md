@@ -23,6 +23,7 @@ Repository-specific invariants for `rustica` (governed by global Agent Operating
 ## Repo-Native Verification Commands
 
 Run narrowest-first ([.github/workflows/](.github/workflows/)):
+
 - Unit / targeted test: `cargo test <test_name> --locked`
 - Full test suite: `cargo test --all-features --locked`
 - Formatting check: `cargo fmt --all -- --check`
@@ -33,6 +34,7 @@ Run narrowest-first ([.github/workflows/](.github/workflows/)):
 ## Rustica-Specific Review Focus
 
 Extends global Adversarial Review severity with domain-specific failure modes:
+
 - `[P1]`: `no_std` boundary breaks, unsafety leaks, empty `NonEmptyErrors`.
 - `[P2]`: Optic law violations, unbounded recursion/stack overflow, broken fallback guarantees.
 - `[P3]`: Indirection without polymorphism, emulating Haskell monads where native Rust primitives suffice.

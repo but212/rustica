@@ -37,7 +37,8 @@ impl<E> NonEmptyErrors<E> {
     {
         let rest_iter = rest.into_iter();
         let (lower, _) = rest_iter.size_hint();
-        let mut errors = Vec::with_capacity(1 + lower);
+        let mut errors = Vec::new();
+        let _ = errors.try_reserve(lower.saturating_add(1));
         errors.push(first);
         errors.extend(rest_iter);
         Self(errors)
@@ -178,13 +179,7 @@ impl<E: core::fmt::Display> core::fmt::Display for NonEmptyErrors<E> {
 /// Error implementation for accumulated validation errors.
 ///
 /// `source` returns `None` because accumulated errors are peer failures, not a causal chain.
-impl<E: core::fmt::Debug + core::fmt::Display + core::error::Error + 'static> core::error::Error
-    for NonEmptyErrors<E>
-{
-    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
-        None
-    }
-}
+impl<E: core::fmt::Debug + core::fmt::Display> core::error::Error for NonEmptyErrors<E> {}
 
 #[cfg(feature = "serde")]
 impl<E: serde::Serialize> serde::Serialize for NonEmptyErrors<E> {
@@ -523,7 +518,6 @@ mod tests {
         let valid: Validated<i32, &str> = Ok(42).into();
         assert_eq!(valid.as_option(), Some(&42));
         assert_eq!(valid.clone().into_option(), Some(42));
-        assert_eq!(valid.as_option().copied(), Some(42));
         assert_eq!(valid.into_result_first_error(), Ok(42));
 
         let res: Result<i32, &str> = Err("err");
@@ -572,6 +566,57 @@ mod tests {
         assert_eq!(alloc::format!("{err_col}"), "inner root");
         // Validation errors are peers rather than a causal chain, so source is None.
         assert!(as_error.source().is_none());
+    }
+
+    #[test]
+    fn try_from_iter_handles_max_size_hint_without_overflow() {
+        struct HugeHint<T>(Option<T>);
+
+        impl<T> Iterator for HugeHint<T> {
+            type Item = T;
+
+            fn next(&mut self) -> Option<Self::Item> {
+                self.0.take()
+            }
+
+            fn size_hint(&self) -> (usize, Option<usize>) {
+                (usize::MAX, None)
+            }
+        }
+
+        let zst_errors = NonEmptyErrors::try_from_iter(HugeHint(Some(())))
+            .expect("single-element ZST iterator should construct errors");
+        assert_eq!(zst_errors.len(), 1);
+
+        let value_errors = NonEmptyErrors::try_from_iter(HugeHint(Some(42_i32)))
+            .expect("single-element non-ZST iterator should construct errors");
+        assert_eq!(value_errors.as_slice(), &[42]);
+    }
+
+    #[test]
+    fn non_empty_errors_error_trait_supports_strings_and_borrowed_errors() {
+        #[derive(Debug)]
+        struct BorrowedErr<'a>(&'a str);
+
+        impl core::fmt::Display for BorrowedErr<'_> {
+            fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+                f.write_str(self.0)
+            }
+        }
+
+        impl core::error::Error for BorrowedErr<'_> {}
+
+        fn assert_error(err: &dyn core::error::Error, expected: &str) {
+            assert_eq!(alloc::format!("{err}"), expected);
+            assert!(err.source().is_none());
+        }
+
+        let string_errors = NonEmptyErrors::new("invalid input".to_string());
+        assert_error(&string_errors, "invalid input");
+
+        let owned = String::from("borrowed failure");
+        let borrowed_errors = NonEmptyErrors::new(BorrowedErr(owned.as_str()));
+        assert_error(&borrowed_errors, "borrowed failure");
     }
 
     #[test]

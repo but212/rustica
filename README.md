@@ -6,114 +6,72 @@
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](./LICENSE)
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/but212/rustica)
 
-Rustica provides zero-cost functional abstractions for idiomatic Rust.
+Zero-cost functional abstractions for idiomatic Rust, targeting domain gaps absent from `std` while delegating state, side effects, and control flow to `&mut`, `&`, `?`, and `async`. `#![no_std]` (`alloc` required), Rust 1.88.0+ (Edition 2024).
 
-## Overview
+## Features
 
-Rustica delegates state, side effects, and control flow to native Rust primitives (`&mut`, `&`, `?`, `async`) and targets domain gaps absent from `std`.
+- **Algebraic Traits**: [`Semigroup`](docs/traits/semigroup.md) and [`Monoid`](docs/traits/monoid.md) for associative combination and identity values.
+- **Validation & Fallback**: [`Validated`](docs/datatypes/validated.md) for multi-error accumulation and [`Choice`](docs/datatypes/choice.md) for non-empty prioritized fallback.
+- **Interpreter ASTs**: [`Free`](docs/datatypes/free.md) for reusable multi-pass ASTs and [`Program` / `TryProgram`](docs/datatypes/operational.md) for statically typed operational monads.
+- **Optics**: [`Lens`](docs/datatypes/lens.md) and [`Prism`](docs/datatypes/prism.md) for composable, focused data access.
+- **Error Context**: Context-accumulating error utilities in `rustica::error`.
 
-- **Architectural Trade-offs**: [docs/DESIGN_RATIONALE.md](docs/DESIGN_RATIONALE.md)
-- **Conventions & Standards**: [docs/API_GUIDELINES.md](docs/API_GUIDELINES.md)
-- **Migration Guides**: [docs/migration/README.md](docs/migration/README.md)
-
----
-
-## Getting Started
+## Installation
 
 ```bash
 cargo add rustica
-# Optional feature bundle (serde, quickcheck):
-# cargo add rustica --features full
 ```
+
+Or in `Cargo.toml` with optional features:
+
+```toml
+[dependencies]
+rustica = { version = "0.22.1", features = ["full"] }
+```
+
+### Feature Flags
+
+- `serde`: `serde` serialization/deserialization (`no_std` + `alloc`).
+- `quickcheck`: `Arbitrary` implementations for property-based testing.
+- `full`: `serde` + `quickcheck`.
+
+## Examples
+
+### Error Accumulation & Audited Fallback
 
 ```rust
 use rustica::prelude::*;
-```
 
----
+// Multi-error accumulation with Validated (Result + ? short-circuits on the first error)
+let v1: Validated<i32, &str> = Validated::invalid("invalid name");
+let v2: Validated<i32, &str> = Validated::invalid("invalid age");
+if let Validated::Invalid(errs) = v1.zip_with(v2, |a, b| a + b) {
+    let all: Vec<_> = errs.into_iter().collect();
+    assert_eq!(all, vec!["invalid name", "invalid age"]);
+}
 
-## Core Features
-
-- **Algebraic Structures**: [`Semigroup`](docs/traits/semigroup.md), [`Monoid`](docs/traits/monoid.md)
-- **Validation & Fallback**: [`Validated`](docs/datatypes/validated.md), [`Choice`](docs/datatypes/choice.md)
-- **Interpreter ASTs**: [`Free`](docs/datatypes/free.md), [`Program` / `TryProgram`](docs/datatypes/operational.md)
-- **Optics**: [`Lens`](docs/datatypes/lens.md), [`Prism`](docs/datatypes/prism.md)
-
----
-
-## Example Usage
-
-```rust
-use rustica::prelude::*;
-
-// Semigroup combination
-let left = vec![1, 2];
-let right = vec![3, 4];
-assert_eq!(left.combine(right), vec![1, 2, 3, 4]);
-
-// Choice: guaranteed non-empty priority/fallback execution
+// Non-empty prioritized fallback with full failure audit via Choice
 let endpoints = Choice::new("primary.api.com", ["backup1.api.com", "backup2.api.com"]);
-assert_eq!(*endpoints.primary(), "primary.api.com");
-let connected = endpoints.try_each(|ep| {
-    if *ep == "backup1.api.com" { Ok("connected") } else { Err("unreachable") }
-});
-assert_eq!(connected, Ok("connected"));
-
-// Error accumulation with Validated (inherent zip & collect)
-let v1: Validated<i32, &str> = Validated::valid(10);
-let v2: Validated<i32, &str> = Validated::valid(20);
-assert_eq!(v1.zip_with(v2, |a, b| a + b), Validated::valid(30));
-
-let items = vec![Validated::<i32, &str>::valid(1), Validated::valid(2)];
-let collected: Validated<Vec<i32>, &str> = items.into_iter().collect();
-assert_eq!(collected, Validated::valid(vec![1, 2]));
-
-// Statically typed Operational Monad (Program)
-use rustica::datatypes::operational::{Command, Handler, Program};
-
-struct Add(i32);
-impl Command for Add {
-    type Output = ();
+if let Validated::Invalid(errs) = endpoints.try_each_validated(|ep| Err::<(), _>(*ep)) {
+    let tried: Vec<_> = errs.into_iter().collect();
+    assert_eq!(tried, vec!["primary.api.com", "backup1.api.com", "backup2.api.com"]);
 }
-struct Get;
-impl Command for Get {
-    type Output = i32;
-}
-
-struct Calculator(i32);
-impl Handler<Add> for Calculator {
-    fn handle(&mut self, cmd: Add) { self.0 += cmd.0; }
-}
-impl Handler<Get> for Calculator {
-    fn handle(&mut self, _cmd: Get) -> i32 { self.0 }
-}
-
-let program = Add(10).suspend().then(Add(5).suspend()).then(Get.suspend());
-let mut calc = Calculator(0);
-assert_eq!(program.run(&mut calc), 15);
-
-// Reusable multi-pass AST with Free Monad
-use rustica::datatypes::free::{any_value, Free};
-
-#[derive(Clone, Debug, PartialEq)]
-enum Op { Log(&'static str) }
-
-let free_prog: Free<Op, ()> =
-    Free::<Op, ()>::suspend(Op::Log("run1")).then(Free::suspend(Op::Log("run2")));
-
-let mut entries = Vec::new();
-free_prog.run(|op| {
-    match op { Op::Log(msg) => entries.push(msg) }
-    any_value(())
-});
-assert_eq!(entries, vec!["run1", "run2"]);
-
-let mut count = 0;
-free_prog.run(|_| {
-    count += 1;
-    any_value(())
-});
-assert_eq!(count, 2);
 ```
+
+Runnable examples: [`examples/form_validation.rs`](examples/form_validation.rs), [`examples/dsl_interpretation.rs`](examples/dsl_interpretation.rs).
+
+## Documentation
+
+- [API Documentation](https://docs.rs/rustica)
+- [Design Rationale](docs/DESIGN_RATIONALE.md) — architectural trade-offs and domain selection matrix
+- [API Guidelines](docs/API_GUIDELINES.md) — naming, receiver, and trait conventions
+- [Migration Guides](docs/migration/README.md) — upgrading across releases
+- [Changelog](./CHANGELOG.md)
+
+## Security
 
 Report vulnerabilities via [SECURITY.md](.github/SECURITY.md).
+
+## License
+
+Licensed under the [Apache License, Version 2.0](./LICENSE).

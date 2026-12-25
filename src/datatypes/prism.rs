@@ -147,7 +147,6 @@ where
     PreviewFn: Fn(&S) -> Option<&A> + Clone,
 {
     /// Composes `self` with `other` to focus on a nested variant `B`.
-    #[allow(clippy::type_complexity)]
     pub fn then<B, PreviewFn2, ReviewFn2>(
         self, other: Prism<A, B, PreviewFn2, ReviewFn2>,
     ) -> Prism<S, B, impl Fn(&S) -> Option<&B> + Clone, impl Fn(B) -> S + Clone>

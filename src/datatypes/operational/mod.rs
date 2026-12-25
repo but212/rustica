@@ -106,13 +106,16 @@ pub struct TryProgram<H, A, E> {
 // Non-recursive Debug implementation summarizing sub-computations without traversing children.
 impl<H, A: fmt::Debug, E> fmt::Debug for TryProgram<H, A, E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match &self.node {
-            Some(Node::Pure(a)) => f.debug_tuple("Pure").field(a).finish(),
-            Some(Node::Suspend(_)) => f.debug_tuple("Suspend").field(&"<command>").finish(),
-            Some(Node::Bind(_, _) | Node::Then(_, _)) => {
+        match self
+            .node
+            .as_ref()
+            .expect("TryProgram node already consumed")
+        {
+            Node::Pure(a) => f.debug_tuple("Pure").field(a).finish(),
+            Node::Suspend(_) => f.debug_tuple("Suspend").field(&"<command>").finish(),
+            Node::Bind(_, _) | Node::Then(_, _) => {
                 f.debug_tuple("Bind").field(&"<sub-computation>").finish()
             },
-            None => f.debug_tuple("Consumed").finish(),
         }
     }
 }
@@ -449,6 +452,28 @@ mod tests {
         let program: Program<CalcInterpreter, i32> = Add(7).suspend().then(Fetch.suspend());
         let mut interpreter = CalcInterpreter { current: 0 };
         assert_eq!(run_infallible(program, &mut interpreter), 7);
+    }
+
+    #[test]
+    fn test_suspend_constructor_variants() {
+        let mut calc = CalcInterpreter { current: 42 };
+        let explicit = Program::<CalcInterpreter, ()>::suspend(Fetch);
+        assert_eq!(explicit.run(&mut calc), 42);
+
+        let unannotated = Program::suspend(Fetch);
+        assert_eq!(unannotated.run(&mut calc), 42);
+
+        let via_command = Fetch.suspend();
+        assert_eq!(via_command.run(&mut calc), 42);
+
+        let mut fallible = FallibleCalc {
+            current: 7,
+            should_fail: false,
+            fetches: 0,
+        };
+        let try_explicit = TryProgram::<FallibleCalc, (), &str>::suspend(Fetch);
+        assert_eq!(try_explicit.try_run(&mut fallible), Ok(7));
+        assert_eq!(fallible.fetches, 1);
     }
 
     // Compile-time witnesses: `const fn` accessors/constructors must stay usable in const contexts.

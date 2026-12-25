@@ -128,14 +128,6 @@ where
     }
 }
 
-fn compose_lens_views<S, A: 'static, B, V1, V2>(v1: V1, v2: V2) -> impl Fn(&S) -> &B + Clone
-where
-    V1: Fn(&S) -> &A + Clone,
-    V2: Fn(&A) -> &B + Clone,
-{
-    move |s: &S| v2(v1(s))
-}
-
 impl<S, A, ViewFn, SetFn> Lens<S, A, ViewFn, SetFn>
 where
     ViewFn: Fn(&S) -> &A + Clone,
@@ -150,19 +142,18 @@ where
         ViewFn2: Fn(&A) -> &B + Clone,
         SetFn2: Fn(A, B) -> A + Clone,
     {
-        let view1 = self.view;
+        let (view1, set1) = (self.view, self.set);
+        let (view2, set2) = (other.view, other.set);
         let view1_for_set = view1.clone();
-        let set1 = self.set;
 
-        Lens {
-            view: compose_lens_views(view1, other.view),
-            set: move |s: S, b: B| {
+        Lens::new(
+            move |s: &S| view2(view1(s)),
+            move |s: S, b: B| {
                 let current_a = view1_for_set(&s).clone();
-                let updated_a = (other.set)(current_a, b);
+                let updated_a = set2(current_a, b);
                 set1(s, updated_a)
             },
-            _phantom: PhantomData,
-        }
+        )
     }
 }
 

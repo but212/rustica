@@ -92,9 +92,9 @@ impl<T> Choice<T> {
         self.alternatives.as_slice()
     }
 
-    /// Returns the total number of values (primary plus alternatives).
+    /// Returns the total number of values (primary plus alternatives), saturating at `usize::MAX`.
     pub const fn len(&self) -> usize {
-        1 + self.alternatives.len()
+        self.alternatives.len().saturating_add(1)
     }
 
     /// Returns `false`; a `Choice` is statically non-empty.
@@ -315,7 +315,12 @@ impl<T: Clone> TryFrom<&[T]> for Choice<T> {
 
 impl<T> From<Choice<T>> for Vec<T> {
     fn from(choice: Choice<T>) -> Self {
-        let mut v = Self::with_capacity(1 + choice.alternatives.len());
+        let cap = choice
+            .alternatives
+            .len()
+            .checked_add(1)
+            .expect("capacity overflow");
+        let mut v = Self::with_capacity(cap);
         v.push(choice.primary);
         v.extend(choice.alternatives);
         v
@@ -649,5 +654,12 @@ mod unit_tests {
     fn test_choice_index_out_of_bounds() {
         let choice = Choice::new(1, [2, 3]);
         let _ = choice[3];
+    }
+
+    #[test]
+    fn len_saturates_for_zst_choice_at_usize_max() {
+        let choice = Choice::new((), vec![(); usize::MAX]);
+        assert_eq!(choice.len(), usize::MAX);
+        assert!(!choice.is_empty());
     }
 }

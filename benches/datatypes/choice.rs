@@ -45,13 +45,15 @@ pub fn choice_benchmarks() {
 
     let numbers = Choice::new(1, [2, 3, 4, 5, 6, 7, 8, 9, 10]);
 
-    group.bench_fn("filter_keep_all", || {
-        let filtered = numbers.clone().filter(|x| *x > 0);
-        black_box(filtered);
-    });
+    group.bench_batched(
+        "filter_keep_all",
+        || numbers.clone(),
+        |nums| nums.filter(|x| *x > 0),
+    );
 
-    group.bench_fn("filter_keep_some", || {
-        let filtered = numbers.clone().filter(|x| *x % 2 == 0);
-        black_box(filtered);
-    });
+    group.bench_batched(
+        "filter_keep_some",
+        || numbers.clone(),
+        |nums| nums.filter(|x| *x % 2 == 0),
+    );
 }

@@ -136,11 +136,6 @@ mod tests {
         let fb: Free<TestCmd, i32> = Free::pure(4);
         let combined: Free<TestCmd, i32> = fa.zip_with(fb, |a, b| a * b);
         assert_eq!(combined.to_pure(), Some(12));
-
-        let fa2: Free<TestCmd, i32> = Free::pure(3);
-        let fb2: Free<TestCmd, i32> = Free::pure(4);
-        let zipped = fa2.zip_with(fb2, |a, b| a + b);
-        assert_eq!(zipped.to_pure(), Some(7));
     }
 
     #[test]

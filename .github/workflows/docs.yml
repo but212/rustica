@@ -37,6 +37,8 @@ jobs:
             -e 's#(\./docs/#(#g' -e 's#(docs/#(#g' \
             -e 's#(\./LICENSE)#(https://github.com/but212/rustica/blob/main/LICENSE)#g' \
             -e 's#(\.github/SECURITY\.md)#(https://github.com/but212/rustica/blob/main/.github/SECURITY.md)#g' \
+            -e 's#(\(\./\)\?CHANGELOG\.md)#(https://github.com/but212/rustica/blob/main/CHANGELOG.md)#g' \
+            -e 's#(examples/\([^)]*\))#(https://github.com/but212/rustica/blob/main/examples/\1)#g' \
             README.md > docs/README.md
 
       - name: Build with mdBook

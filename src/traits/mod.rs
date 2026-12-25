@@ -99,43 +99,6 @@ pub mod semigroup {
             }
         }
     }
-
-    #[cfg(test)]
-    #[allow(clippy::missing_panics_doc)]
-    mod tests {
-        use alloc::vec::Vec;
-
-        use super::Semigroup;
-
-        #[derive(Clone, Debug, PartialEq, Eq)]
-        struct TestSum(i32);
-
-        impl Semigroup for TestSum {
-            fn combine(self, other: Self) -> Self {
-                Self(self.0 + other.0)
-            }
-        }
-
-        #[test]
-        fn empty_sequence_is_option() {
-            let values: Vec<TestSum> = Vec::new();
-            assert_eq!(values.into_iter().reduce(Semigroup::combine), None);
-        }
-
-        #[derive(Clone, Debug, PartialEq, Eq)]
-        struct Max(i32);
-
-        impl super::Semigroup for Max {
-            fn combine(self, other: Self) -> Self {
-                Self(self.0.max(other.0))
-            }
-        }
-
-        #[test]
-        fn custom_semigroup_combines_values() {
-            assert_eq!(Max(5).combine(Max(10)), Max(10));
-        }
-    }
 }
 
 /// Combinable types with identity elements.

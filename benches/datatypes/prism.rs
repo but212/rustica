@@ -97,34 +97,46 @@ pub fn prism_benchmarks() {
     });
 
     // Timing: set operations
-    group.bench_fn("set_same_value", || {
-        black_box(active_prism.set(black_box(active_status.clone()), "Alice".to_string()));
-    });
+    group.bench_batched(
+        "set_same_value",
+        || (active_status.clone(), "Alice".to_string()),
+        |(s, val)| active_prism.set(s, val),
+    );
 
-    group.bench_fn("set_always_same_value", || {
-        black_box(active_prism.set_always(black_box(active_status.clone()), "Alice".to_string()));
-    });
+    group.bench_batched(
+        "set_always_same_value",
+        || (active_status.clone(), "Alice".to_string()),
+        |(s, val)| active_prism.set_always(s, val),
+    );
 
-    group.bench_fn("set_hit", || {
-        black_box(active_prism.set(black_box(active_status.clone()), "Bob".to_string()));
-    });
+    group.bench_batched(
+        "set_hit",
+        || (active_status.clone(), "Bob".to_string()),
+        |(s, val)| active_prism.set(s, val),
+    );
 
-    group.bench_fn("set_miss", || {
-        black_box(active_prism.set(black_box(inactive_status.clone()), "Bob".to_string()));
-    });
+    group.bench_batched(
+        "set_miss",
+        || (inactive_status.clone(), "Bob".to_string()),
+        |(s, val)| active_prism.set(s, val),
+    );
 
     // Timing: 3-level composition
     group.bench_fn("composed_3level_preview_hit", || {
         black_box(deep_prism.preview(black_box(&deep_target)));
     });
 
-    group.bench_fn("composed_3level_set_same_value", || {
-        black_box(deep_prism.set(black_box(deep_target.clone()), "nested_leaf".to_string()));
-    });
+    group.bench_batched(
+        "composed_3level_set_same_value",
+        || (deep_target.clone(), "nested_leaf".to_string()),
+        |(s, val)| deep_prism.set(s, val),
+    );
 
-    group.bench_fn("composed_3level_set_hit", || {
-        black_box(deep_prism.set(black_box(deep_target.clone()), "updated_leaf".to_string()));
-    });
+    group.bench_batched(
+        "composed_3level_set_hit",
+        || (deep_target.clone(), "updated_leaf".to_string()),
+        |(s, val)| deep_prism.set(s, val),
+    );
 
     // Memory
     group.bench_memory(

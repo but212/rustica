@@ -4,6 +4,6 @@ array-size-threshold = 512
 large-error-threshold = 100
 
 # Settings for pedantic lints (when enabled manually)
-doc-valid-idents = ["Monoid", "Semigroup", "fmap"]
+doc-valid-idents = ["Monoid", "Semigroup"]
 check-private-items = true
 too-many-lines-threshold = 200

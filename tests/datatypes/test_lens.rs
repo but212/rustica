@@ -74,7 +74,7 @@ fn test_lens_non_clone_struct() {
 
 #[test]
 fn test_modify_supports_non_clone_partial_eq_focus() {
-    #[derive(Clone, PartialEq, Debug)]
+    #[derive(PartialEq, Debug)]
     struct Focus(u8);
 
     let lens = Lens::new(
@@ -85,6 +85,8 @@ fn test_modify_supports_non_clone_partial_eq_focus() {
         lens.modify(Focus(41), |Focus(value)| Focus(value + 1)),
         Focus(42)
     );
+    assert_eq!(lens.set(Focus(41), Focus(42)), Focus(42));
+    assert_eq!(lens.set(Focus(41), Focus(41)), Focus(41));
 }
 
 #[test]
